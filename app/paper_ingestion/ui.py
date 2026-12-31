@@ -2,6 +2,7 @@ import streamlit as st
 
 import db
 import workflow
+from paper_ingestion.ai_extractor import ai_settings, extract_paper_with_ai
 from paper_ingestion.entity_matcher import (
     exact_duplicate,
     match_references,
@@ -247,8 +248,7 @@ def render_smart_import():
     st.subheader("Smart Paper Import")
     st.caption(
         "Upload an academic research paper to automatically extract and organize "
-        "publication information. Extraction is local; no PDF content is sent to "
-        "an external service."
+        "publication information. Review all extracted values before submission."
     )
 
     success = st.session_state.pop("smart_import_success", None)
@@ -267,21 +267,46 @@ def render_smart_import():
         type=["pdf"],
         max_upload_size=max(1, max_upload_bytes() // (1024 * 1024)),
         key=f"{_PREFIX}file",
-        help=f"Text-based PDF only; maximum {DEFAULT_MAX_UPLOAD_MB} MB.",
+        help=f"PDF upload; default maximum {DEFAULT_MAX_UPLOAD_MB} MB.",
     )
     if uploaded is not None:
         st.caption(
             f"File: {uploaded.name} · "
             f"{uploaded.size / (1024 * 1024):.2f} MB"
         )
-        if st.button("Extract Information", type="primary", key=f"{_PREFIX}extract"):
+        configured = bool(ai_settings()["api_key"])
+        mode = st.radio(
+            "Extraction method",
+            ["OpenAI AI extraction", "Local parser"],
+            index=0 if configured else 1,
+            key=f"{_PREFIX}method",
+        )
+        consent = False
+        if mode == "OpenAI AI extraction":
+            if not configured:
+                st.info("Set OPENAI_API_KEY in the project .env file to enable AI extraction.")
+            st.caption(
+                "AI extraction sends the uploaded PDF to OpenAI and may incur API charges."
+            )
+            consent = st.checkbox(
+                "I agree to send this PDF to OpenAI for extraction.",
+                key=f"{_PREFIX}ai_consent",
+            )
+        if st.button(
+            "Extract Information", type="primary", key=f"{_PREFIX}extract",
+            disabled=mode == "OpenAI AI extraction" and not (configured and consent),
+        ):
             try:
                 content = uploaded.getvalue()
                 with st.status("Extracting paper information", expanded=True) as status:
-                    st.write("Validating PDF and reading document...")
-                    text = extract_pdf_text(uploaded.name, content)
-                    st.write("Extracting publication metadata and references...")
-                    metadata = extract_metadata(text, pdf_metadata(uploaded.name, content))
+                    if mode == "OpenAI AI extraction":
+                        st.write("Extracting metadata and references with OpenAI...")
+                        metadata = extract_paper_with_ai(uploaded.name, content)
+                    else:
+                        st.write("Validating PDF and reading document...")
+                        text = extract_pdf_text(uploaded.name, content)
+                        st.write("Extracting publication metadata and references...")
+                        metadata = extract_metadata(text, pdf_metadata(uploaded.name, content))
                     conferences, researchers, topics, keywords, papers = (
                         _load_database_records()
                     )
@@ -319,8 +344,8 @@ def render_smart_import():
     state = st.session_state.get(_STATE)
     if not state:
         st.info(
-            "Upload a text-based academic PDF and select **Extract Information**. "
-            f"Scanned PDFs are not supported; the current limit is "
+            "Upload an academic PDF and select **Extract Information**. "
+            f"The local parser requires text-based PDFs; the current limit is "
             f"{max_upload_bytes() // (1024 * 1024)} MB."
         )
         return
