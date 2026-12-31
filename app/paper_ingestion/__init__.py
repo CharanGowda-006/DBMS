@@ -1,2 +1,2 @@
-"""Local PDF ingestion helpers for Smart Paper Import."""
+"""PDF ingestion helpers for Smart Paper Import."""
 

@@ -268,6 +268,29 @@ class FrontendPageTests(unittest.TestCase):
         self.assertTrue(any("Upload research paper (PDF)" in item.label for item in app.file_uploader))
         self.assertFalse(any("Paper title *" in item.label for item in app.text_input))
 
+    def test_ai_extraction_requires_consent_and_opens_review(self):
+        pdf = _pdf_with_text(["A Study of Research Networks", "Abstract", "A useful abstract."])
+        metadata = {
+            "title": "A Study of Research Networks", "authors": [], "abstract": "A useful abstract.",
+            "year": 2024, "doi": None, "venue": "", "keywords": [], "references": [],
+            "extraction_method": "openai",
+        }
+        with patch.object(ingestion_ui, "ai_settings", return_value={"api_key": "test"}), \
+             patch.object(ingestion_ui, "extract_paper_with_ai", return_value=metadata) as extract, \
+             patch.object(ingestion_ui, "_load_database_records", return_value=([], [], [], [], [])):
+            app = AppTest.from_string(
+                "from paper_ingestion.ui import render_smart_import\nrender_smart_import()"
+            ).run()
+            app.file_uploader[0].set_value(("research.pdf", pdf, "application/pdf")).run()
+            button = next(item for item in app.button if item.label == "Extract Information")
+            self.assertTrue(button.disabled)
+            extract.assert_not_called()
+            next(item for item in app.checkbox if "agree to send" in item.label).check().run()
+            next(item for item in app.button if item.label == "Extract Information").click().run()
+            extract.assert_called_once_with("research.pdf", pdf)
+            self.assertEqual(app.session_state["smart_import_title"], metadata["title"])
+            self.assertFalse(app.exception, [str(error.value) for error in app.exception])
+
     def test_smart_import_extracts_and_preserves_editable_values(self):
         user = {"user_id": 7, "role": "TEACHER"}
         pdf = _pdf_with_text([
