@@ -168,6 +168,8 @@ with explore_tab:
 if can_manage:
     with manage_tab:
         st.subheader("Manage Projects")
+        if current_user["role"] == "ADMIN":
+            st.page_link("pages/13_Admin_Removal.py", label="Remove a project")
         create_section, manage_section = st.columns([1, 2])
 
         with create_section:

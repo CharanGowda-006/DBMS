@@ -710,6 +710,82 @@ def archive_paper(paper_id):
     return db.transaction(archive)
 
 
+def _admin_removal_snapshot(cur, entity, entity_id):
+    if entity == "PAPER":
+        cur.execute(
+            """SELECT p.p_id, p.p_title, p.pub_year,
+                      COALESCE(w.status, 'APPROVED') AS status, i.storage_key,
+                      (SELECT COUNT(*) FROM AUTHORS a WHERE a.p_id = p.p_id) AS authors,
+                      (SELECT COUNT(*) FROM HAS_TOPIC t WHERE t.p_id = p.p_id) AS topics,
+                      (SELECT COUNT(*) FROM HAS_KEYWORD k WHERE k.p_id = p.p_id) AS keywords,
+                      (SELECT COUNT(*) FROM CITES c
+                       WHERE c.citing_p_id = p.p_id OR c.cited_p_id = p.p_id) AS citations,
+                      (SELECT COUNT(*) FROM PUBLICATION_REVIEW r WHERE r.p_id = p.p_id) AS reviews
+               FROM PAPER p
+               LEFT JOIN PAPER_WORKFLOW w ON w.p_id = p.p_id
+               LEFT JOIN PAPER_INGESTION i ON i.p_id = p.p_id
+               WHERE p.p_id = %s FOR UPDATE""",
+            (entity_id,),
+        )
+    elif entity == "PROJECT":
+        cur.execute(
+            """SELECT p.project_id, p.name,
+                      (SELECT COUNT(*) FROM WORKS_ON w
+                       WHERE w.project_id = p.project_id) AS researchers,
+                      (SELECT COUNT(*) FROM USES u
+                       WHERE u.project_id = p.project_id) AS datasets,
+                      (SELECT COUNT(*) FROM PROJECT_OWNERSHIP o
+                       WHERE o.project_id = p.project_id) AS ownerships
+               FROM PROJECT p WHERE p.project_id = %s FOR UPDATE""",
+            (entity_id,),
+        )
+    else:
+        raise ValueError("Only papers and projects can be removed.")
+    row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"{entity.title()} not found.")
+    return dict(row)
+
+
+def admin_removal_preview(entity, entity_id):
+    def preview(cur):
+        auth.require_actor(cur, {"ADMIN"})
+        return _admin_removal_snapshot(cur, entity, int(entity_id))
+
+    return db.transaction(preview)
+
+
+def admin_remove_record(entity, entity_id, expected_snapshot):
+    def remove(cur):
+        actor = auth.require_actor(cur, {"ADMIN"})
+        record_id = int(entity_id)
+        snapshot = _admin_removal_snapshot(cur, entity, record_id)
+        if snapshot != expected_snapshot:
+            raise ValueError("The record or its links changed. Review the removal again.")
+        table, id_column = {
+            "PAPER": ("PAPER", "p_id"),
+            "PROJECT": ("PROJECT", "project_id"),
+        }[entity]
+        cur.execute(f"DELETE FROM {table} WHERE {id_column} = %s", (record_id,))
+        if cur.rowcount != 1:
+            raise ValueError(f"{entity.title()} could not be removed.")
+        _audit(
+            cur, actor["user_id"], entity + "_DELETED", entity, record_id,
+            old_values={key: value for key, value in snapshot.items() if key != "storage_key"},
+        )
+        return snapshot.get("storage_key")
+
+    storage_key = db.transaction(remove)
+    if storage_key:
+        try:
+            paper_storage.delete_pdf(storage_key)
+        except (OSError, ValueError):
+            # The database transaction has already committed. Give the admin
+            # the storage key so the remaining file can be removed manually.
+            return {"cleanup_pending": storage_key}
+    return {"cleanup_pending": None}
+
+
 def admin_update_paper(paper_id, title, abstract, pub_year, conference_id):
     title = (title or "").strip()
     if not title or len(title) > 500:

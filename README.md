@@ -23,6 +23,11 @@ reads the existing tables directly and needs no new SQL migration.
 
 ## Features
 
+- **Admin paper and project removal** is available under Administration. Review the affected
+  links and confirm before permanently deleting a record. Paper removal also deletes its
+  associated PDF after the database commit. Project removal preserves researchers and datasets.
+  Use publication archiving when the paper should remain in the database.
+
 - **Researcher directory** in Administration lets admins search, add, and remove researcher
   records. The directory refreshes every 30 seconds and shows linked paper, project, and account
   counts. Removal requires reviewing the affected links and confirming the action.
