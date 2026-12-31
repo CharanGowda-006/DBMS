@@ -1,7 +1,14 @@
 from html import escape
 
+import networkx as nx
+import plotly.graph_objects as go
 
-_DEPTH_COLORS = ("#60A5FA", "#93C5FD", "#BFDBFE", "#DBEAFE", "#E0F2FE")
+if __package__:
+    from . import ui
+else:
+    import ui
+
+_DEPTH_COLORS = (ui.GRAPH_CYAN,)
 
 
 def validate_depth(depth):
@@ -119,32 +126,49 @@ def build_citation_graph(
         for row in citation_rows
     }
     edges = sorted(traversed_edges.intersection(actual_edges))
+    incoming_counts = {}
+    outgoing_counts = {}
+    for citing_p_id, cited_p_id in edges:
+        outgoing_counts[citing_p_id] = outgoing_counts.get(citing_p_id, 0) + 1
+        incoming_counts[cited_p_id] = incoming_counts.get(cited_p_id, 0) + 1
 
     node_ids = sorted(selected_ids, key=lambda paper_id: (node_depths.get(paper_id, 0), paper_id))
-    layer_indices = {}
+    layout_graph = nx.DiGraph()
+    layout_graph.add_nodes_from(
+        (paper_id, {"depth": node_depths.get(paper_id, 0)})
+        for paper_id in node_ids
+    )
+    layout_graph.add_edges_from(edges)
+    layout_positions = nx.multipartite_layout(
+        layout_graph,
+        subset_key="depth",
+        align="vertical",
+        scale=1.5,
+    )
+    if direction == "reverse":
+        layout_positions = {
+            paper_id: (-position[0], position[1])
+            for paper_id, position in layout_positions.items()
+        }
+
     nodes = []
     for paper_id in node_ids:
         layer = node_depths.get(paper_id, 0)
-        layer_index = layer_indices.get(layer, 0)
-        layer_indices[layer] = layer_index + 1
-        layer_size = sum(1 for value in node_depths.values() if value == layer)
         paper = papers[paper_id]
         title = str(paper.get("p_title") or "")
-        short_title = title if len(title) <= 28 else title[:25].rstrip() + "..."
         year = paper.get("pub_year")
-        x_depth = -layer if direction == "reverse" else layer
+        x_position, y_position = layout_positions[paper_id]
         nodes.append({
             "id": paper_id,
             "title": title,
             "year": year,
             "depth": layer,
-            "label": (
-                f"#{paper_id} · {escape(short_title)}\n"
-                f"{year if year is not None else 'Year unknown'}"
-            ),
-            "x": x_depth,
-            "y": layer_index - (layer_size - 1) / 2,
+            "label": f"#{paper_id}",
+            "x": float(x_position),
+            "y": float(y_position),
             "is_root": paper_id == root_p_id,
+            "incoming_count": incoming_counts.get(paper_id, 0),
+            "outgoing_count": outgoing_counts.get(paper_id, 0),
         })
 
     reachable_count = len(results)
@@ -162,84 +186,115 @@ def build_citation_graph(
 
 
 def citation_figure(graph):
-    import plotly.graph_objects as go
-
     positions = {node["id"]: (node["x"], node["y"]) for node in graph["nodes"]}
     figure = go.Figure()
-    for edge in graph["edges"]:
-        source = positions.get(edge["citing_p_id"])
-        target = positions.get(edge["cited_p_id"])
-        if source is None or target is None:
-            continue
-        figure.add_trace(go.Scatter(
-            x=[source[0], target[0]],
-            y=[source[1], target[1]],
-            mode="lines",
-            line={"color": "#94A3B8", "width": 1.5},
-            hoverinfo="skip",
-            showlegend=False,
-        ))
-        figure.add_annotation(
-            x=target[0],
-            y=target[1],
-            ax=source[0],
-            ay=source[1],
-            xref="x",
-            yref="y",
-            axref="x",
-            ayref="y",
-            arrowhead=3,
-            arrowsize=1,
-            arrowwidth=1.5,
-            arrowcolor="#64748B",
-            standoff=18,
-            startstandoff=18,
-            showarrow=True,
-        )
+    graph_edges = [
+        {
+            "source": edge["citing_p_id"],
+            "target": edge["cited_p_id"],
+            "label": "CITES",
+            "detail": (
+                f"Paper #{edge['citing_p_id']} cites "
+                f"paper #{edge['cited_p_id']}"
+            ),
+            "color": ui.GRAPH_EDGE,
+        }
+        for edge in graph["edges"]
+    ]
+    ui.add_graph_edges(
+        figure,
+        graph_edges,
+        positions,
+        directed=True,
+        label_limit=15,
+    )
 
+    show_node_labels = len(graph["nodes"]) <= 40
     for depth in sorted({node["depth"] for node in graph["nodes"]}):
         group = [node for node in graph["nodes"] if node["depth"] == depth]
         is_root = depth == 0
         figure.add_trace(go.Scatter(
             x=[node["x"] for node in group],
             y=[node["y"] for node in group],
-            mode="markers+text",
+            mode="markers+text" if show_node_labels else "markers",
             name="Selected paper" if is_root else f"Depth {depth}",
-            text=[node["label"] for node in group],
+            text=[node["label"] if show_node_labels else "" for node in group],
             textposition="bottom center",
-            textfont={"size": 10, "color": "#1E293B"},
+            textfont={"size": 10, "color": ui.GRAPH_TEXT},
             customdata=[
-                [node["id"], escape(node["title"]), node["year"] or "Unknown"]
+                [
+                    node["id"],
+                    escape(node["title"]),
+                    node["year"] or "Unknown",
+                    node["depth"],
+                    node.get("incoming_count", 0),
+                    node.get("outgoing_count", 0),
+                ]
                 for node in group
             ],
             hovertemplate=(
                 "Paper #%{customdata[0]}<br>%{customdata[1]}"
-                "<br>Year: %{customdata[2]}<extra></extra>"
+                "<br>Year: %{customdata[2]} · Depth: %{customdata[3]}"
+                "<br>In-graph citations received: %{customdata[4]}"
+                " · In-graph references: %{customdata[5]}<extra></extra>"
             ),
             marker={
-                "size": 34 if is_root else 25,
-                "color": "#2563EB" if is_root else _DEPTH_COLORS[(depth - 1) % len(_DEPTH_COLORS)],
-                "line": {"width": 2 if is_root else 1, "color": "#1D4ED8" if is_root else "#3B82F6"},
+                "size": [
+                    38 if node["is_root"] else
+                    22 + 2 * min(
+                        8,
+                        node.get("incoming_count", 0)
+                        + node.get("outgoing_count", 0),
+                    )
+                    for node in group
+                ],
+                "color": ui.GRAPH_GOLD if is_root else _DEPTH_COLORS[(depth - 1) % len(_DEPTH_COLORS)],
+                "line": {
+                    "width": 2,
+                    "color": ui.GRAPH_GOLD_BORDER if is_root else ui.GRAPH_CYAN_BORDER,
+                },
             },
         ))
 
-    height = min(900, max(480, 340 + len(graph["nodes"]) * 5))
+    depth_positions = {}
+    for node in graph["nodes"]:
+        depth_positions.setdefault(node["depth"], []).append(node["x"])
+    layer_positions = {
+        depth: sum(values) / len(values)
+        for depth, values in depth_positions.items()
+    }
+    ordered_layers = sorted(layer_positions, key=lambda depth: layer_positions[depth])
+    tick_values = [layer_positions[depth] for depth in ordered_layers]
+    tick_text = [
+        "Selected paper" if depth == 0 else f"Depth {depth}"
+        for depth in ordered_layers
+    ]
+    height = min(1600, max(560, 420 + len(graph["nodes"]) * 20))
     figure.update_layout(
         height=height,
         margin={"l": 24, "r": 24, "t": 28, "b": 50},
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font={"color": "#1E293B"},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "left",
+            "x": 0,
+        },
         xaxis={
-            "visible": False,
-            "showgrid": False,
+            "visible": True,
+            "side": "top",
+            "tickmode": "array",
+            "tickvals": tick_values,
+            "ticktext": tick_text,
+            "showgrid": True,
+            "gridcolor": "#ECEEF5",
             "zeroline": False,
-            "title": "Traversal depth",
+            "title": "Traversal depth · arrows always point from citing to cited paper",
         },
         yaxis={"visible": False, "showgrid": False, "zeroline": False},
         hovermode="closest",
         dragmode="pan",
         showlegend=True,
     )
+    ui.apply_plotly_theme(figure)
     return figure

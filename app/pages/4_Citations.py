@@ -7,6 +7,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import db
+import ui
 from citation_graph import (
     build_citation_graph,
     citation_figure,
@@ -127,7 +128,7 @@ def _show_paper_details(paper_id):
         st.text(f"Conference: {conference_label}")
 
     authors = db.query(
-        """SELECT a.author_order, r.r_name, r.institution
+        """SELECT a.author_order, r.r_name, r.email, r.institution
            FROM AUTHORS a
            JOIN RESEARCHER r ON r.r_id = a.r_id
            JOIN PAPER p ON p.p_id = a.p_id
@@ -168,7 +169,10 @@ def _show_paper_details(paper_id):
         else:
             for _, author in authors.iterrows():
                 institution = author.get("institution")
-                author_label = f"{int(author['author_order'])}. {author['r_name']}"
+                author_label = (
+                    f"{int(author['author_order'])}. "
+                    f"{ui.researcher_contact_label(author['r_name'], author.get('email'))}"
+                )
                 if institution and not pd.isna(institution):
                     author_label += f" — {institution}"
                 st.text(author_label)
@@ -290,7 +294,9 @@ try:
             st.caption(
                 "Arrows always point from the citing paper to the cited paper. "
                 "Only citation edges on returned traversal paths are shown. "
-                "Blue marks the selected paper; lighter shades indicate traversal depth."
+                "Coral marks the selected paper; teal nodes are other papers, arranged "
+                "in columns by traversal depth. Larger nodes have more citation connections; "
+                "hover for publication and degree details. Edge labels are hidden on dense graphs."
             )
             if graph["graph_truncated"]:
                 st.warning(

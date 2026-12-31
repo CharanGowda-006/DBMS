@@ -121,8 +121,12 @@ with explore_tab:
                         st.info("No researchers have been assigned to this project yet.")
                     else:
                         st.dataframe(
-                            researchers[["r_name", "institution"]].rename(
-                                columns={"r_name": "Researcher", "institution": "Institution"}
+                            researchers[["r_name", "email", "institution"]].rename(
+                                columns={
+                                    "r_name": "Researcher",
+                                    "email": "Email",
+                                    "institution": "Institution",
+                                }
                             ),
                             width="stretch",
                             hide_index=True,
@@ -233,6 +237,7 @@ if can_manage:
                             row, confirm_col, remove_col = st.columns([5, 2, 1])
                             row.write(
                                 f"**{researcher.r_name}** · "
+                                f"{researcher.email} · "
                                 f"{_optional_text(researcher.institution) or 'Institution not listed'}"
                             )
                             confirmed = confirm_col.checkbox(
@@ -256,7 +261,7 @@ if can_manage:
                                     st.error(db.friendly_error(exc))
 
                         all_researchers = db.query(
-                            """SELECT r_id, r_name, institution
+                            """SELECT r_id, r_name, email, institution
                                FROM RESEARCHER ORDER BY r_name, r_id"""
                         )
                         assigned_ids = (
@@ -279,7 +284,7 @@ if can_manage:
                         else:
                             researcher_options = {
                                 int(researcher.r_id): (
-                                    f"{researcher.r_name} "
+                                    f"{researcher.r_name} <{researcher.email}> "
                                     f"({_optional_text(researcher.institution) or 'Institution not listed'})"
                                 )
                                 for researcher in available.itertuples()
@@ -503,9 +508,10 @@ with collaboration_tab:
                     st.info("No researchers are shared between these projects.")
                 else:
                     st.dataframe(
-                        researcher_details[["r_name", "institution"]].rename(
+                        researcher_details[["r_name", "email", "institution"]].rename(
                             columns={
                                 "r_name": "Researcher",
+                                "email": "Email",
                                 "institution": "Institution",
                             }
                         ),

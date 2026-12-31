@@ -180,7 +180,8 @@ def render_dynamic_entity_controls(
 
     researcher_labels = {
         int(item["r_id"]): (
-            f"{item['r_name']} ({item.get('institution') or 'Institution not listed'}) "
+            f"{item['r_name']} <{item.get('email') or 'Email unavailable'}> "
+            f"({item.get('institution') or 'Institution not listed'}) "
             f"— #{int(item['r_id'])}"
         )
         for item in researchers

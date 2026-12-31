@@ -6,6 +6,7 @@ from app.insights import (
     compare_sets,
     filter_collaborations,
     filter_similar_papers,
+    paper_similarity_figure,
     similarity_metrics,
 )
 
@@ -14,9 +15,11 @@ def collaboration(r1_id, r2_id, names, count, coauthored=0, topics="AI, Vision")
     return {
         "r1_id": r1_id,
         "r1_name": names[0],
+        "r1_email": f"researcher{r1_id}@example.org",
         "r1_institution": f"Institute {r1_id}",
         "r2_id": r2_id,
         "r2_name": names[1],
+        "r2_email": f"researcher{r2_id}@example.org",
         "r2_institution": f"Institute {r2_id}",
         "shared_topic_count": count,
         "shared_topics": topics,
@@ -70,11 +73,31 @@ class CollaborationInsightsTests(unittest.TestCase):
         self.assertFalse(truncated)
         node_trace = figure.data[-1]
         self.assertEqual(set(node_trace.text), {"Alice", "Bob", "Cara"})
-        self.assertEqual(node_trace.marker.size[0], 28)
+        self.assertEqual(node_trace.marker.size[0], 38)
+        self.assertIn(
+            "Alice <researcher1@example.org>",
+            [row[0] for row in node_trace.customdata],
+        )
         self.assertEqual({trace.name for trace in figure.data if trace.showlegend}, {
             "Already co-authored",
             "Potential opportunity",
         })
+
+    def test_disconnected_collaboration_groups_are_packed_close_together(self):
+        rows = [
+            collaboration(1, 2, ("A", "B"), 2),
+            collaboration(2, 3, ("B", "C"), 1),
+            collaboration(4, 5, ("D", "E"), 2),
+            collaboration(5, 6, ("E", "F"), 1),
+        ]
+        figure, node_count, edge_count, truncated = collaboration_figure(rows)
+
+        self.assertEqual((node_count, edge_count, truncated), (6, 4, False))
+        node_trace = figure.data[-1]
+        x_by_name = dict(zip(node_trace.text, node_trace.x))
+        first_group_center = sum(x_by_name[name] for name in ("A", "B", "C")) / 3
+        second_group_center = sum(x_by_name[name] for name in ("D", "E", "F")) / 3
+        self.assertLess(abs(first_group_center - second_group_center), 2.5)
 
 
 class SimilarityInsightsTests(unittest.TestCase):
@@ -122,6 +145,18 @@ class SimilarityInsightsTests(unittest.TestCase):
                 "only_b": ["Robotics"],
             },
         )
+
+    def test_similarity_network_shows_selected_paper_and_ranked_matches(self):
+        rows = filter_similar_papers(self.rows, selected_paper_id=1)
+        figure, node_count, edge_count, truncated = paper_similarity_figure(rows, 1)
+
+        self.assertEqual(node_count, 4)
+        self.assertEqual(edge_count, 3)
+        self.assertFalse(truncated)
+        node_trace = figure.data[-1]
+        self.assertIn("#1", node_trace.text)
+        self.assertEqual(len(node_trace.x), 4)
+        self.assertTrue(any(trace.showlegend for trace in figure.data))
 
 
 if __name__ == "__main__":

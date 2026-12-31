@@ -12,7 +12,7 @@ if st.session_state.pop("register_clear", False):
         st.session_state[key] = ""
 registration_success = st.session_state.pop("register_success", None)
 
-left, center, right = st.columns([1, 1.15, 1])
+_, center, _ = st.columns([1, 2.4, 1])
 with center:
     with st.container(width=480, border=True):
         st.markdown("### 🔬 ResearchNet")

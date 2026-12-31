@@ -1,5 +1,13 @@
 import math
 
+import networkx as nx
+import plotly.graph_objects as go
+
+if __package__:
+    from . import ui
+else:
+    import ui
+
 
 COLLABORATION_FILTERS = {
     "All Collaborations": None,
@@ -12,6 +20,12 @@ OVERLAP_BANDS = (
     "Moderate potential overlap",
     "Low potential overlap",
 )
+
+_OVERLAP_COLORS = {
+    "High potential overlap": ui.GRAPH_GOLD,
+    "Moderate potential overlap": ui.GRAPH_CYAN,
+    "Low potential overlap": ui.GRAPH_PINK,
+}
 
 
 def _as_int(value):
@@ -133,9 +147,194 @@ def compare_sets(values_a, values_b):
     }
 
 
-def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_limit=160):
-    import plotly.graph_objects as go
+def _collaboration_layout(network, selected_researcher_id=None):
+    components = sorted(
+        nx.connected_components(network),
+        key=lambda component: (-len(component), min(component)),
+    )
+    if not components:
+        return {}
 
+    layout_options = {
+        "weight": "weight",
+        "iterations": 120,
+    }
+    if (
+        len(components) == 1
+        and selected_researcher_id is not None
+        and int(selected_researcher_id) in network
+    ):
+        selected_id = int(selected_researcher_id)
+        return nx.spring_layout(
+            network,
+            seed=23,
+            pos={selected_id: (0.0, 0.0)},
+            fixed=[selected_id],
+            k=1.5 / math.sqrt(max(1, len(network))),
+            **layout_options,
+        )
+
+    columns = math.ceil(math.sqrt(len(components)))
+    rows = math.ceil(len(components) / columns)
+    positions = {}
+    for index, component in enumerate(components):
+        component_graph = network.subgraph(component)
+        component_positions = nx.spring_layout(
+            component_graph,
+            seed=23 + index,
+            k=1.5 / math.sqrt(max(1, len(component_graph))),
+            scale=0.62,
+            **layout_options,
+        )
+        column = index % columns
+        row = index // columns
+        center_x = (column - (columns - 1) / 2) * 2.0
+        center_y = ((rows - 1) / 2 - row) * 1.8
+        positions.update({
+            node_id: (
+                float(position[0]) + center_x,
+                float(position[1]) + center_y,
+            )
+            for node_id, position in component_positions.items()
+        })
+    return positions
+
+
+def paper_similarity_figure(rows, selected_paper_id, edge_limit=40):
+    selected_id = int(selected_paper_id)
+    ordered_rows = sorted(
+        (dict(row) for row in rows),
+        key=lambda row: (
+            -float(row["similarity_score"]),
+            int(row["other_p_id"]),
+        ),
+    )
+    graph_truncated = len(ordered_rows) > edge_limit
+    ordered_rows = ordered_rows[:edge_limit]
+
+    root = None
+    papers = {}
+    for row in ordered_rows:
+        p1_id = int(row["p1_id"])
+        p2_id = int(row["p2_id"])
+        if selected_id not in (p1_id, p2_id):
+            continue
+        if selected_id == p1_id:
+            root = (p1_id, row["p1_title"], row.get("p1_year"))
+            other = (p2_id, row["p2_title"], row.get("p2_year"))
+        else:
+            root = (p2_id, row["p2_title"], row.get("p2_year"))
+            other = (p1_id, row["p1_title"], row.get("p1_year"))
+        papers[other[0]] = other
+
+    if root is None:
+        raise ValueError("Similarity graph requires at least one pair for the selected paper.")
+
+    score_by_paper = {
+        int(row["other_p_id"]): float(row["similarity_score"])
+        for row in ordered_rows
+    }
+    band_by_paper = {
+        int(row["other_p_id"]): row["overlap_band"]
+        for row in ordered_rows
+    }
+    ordered_papers = sorted(
+        papers.values(),
+        key=lambda paper: (-score_by_paper[paper[0]], paper[0]),
+    )
+    network = nx.Graph()
+    network.add_node(selected_id)
+    graph_edges = []
+    for row in ordered_rows:
+        other_id = int(row["other_p_id"])
+        if other_id not in papers:
+            continue
+        score = float(row["similarity_score"])
+        network.add_edge(selected_id, other_id, weight=score)
+        graph_edges.append({
+            "source": selected_id,
+            "target": other_id,
+            "label": f"{score:.0%}",
+            "detail": (
+                f"{row['other_title']} · shared topics: "
+                f"{row.get('shared_topics') or 'None'} · shared keywords: "
+                f"{row.get('shared_keywords') or 'None'}"
+            ),
+            "color": _OVERLAP_COLORS.get(row["overlap_band"], ui.GRAPH_EDGE),
+            "group": row["overlap_band"],
+        })
+    positions = nx.spring_layout(
+        network,
+        seed=17,
+        weight="weight",
+        pos={selected_id: (0.0, 0.0)},
+        fixed=[selected_id],
+        iterations=120,
+        k=1.3 / math.sqrt(max(1, len(network))),
+    )
+    figure = go.Figure()
+    ui.add_graph_edges(figure, graph_edges, positions, label_limit=12)
+
+    node_ids = [selected_id, *[paper[0] for paper in ordered_papers]]
+    node_data = {selected_id: root}
+    node_data.update({paper[0]: paper for paper in ordered_papers})
+    figure.add_trace(go.Scatter(
+        x=[positions[paper_id][0] for paper_id in node_ids],
+        y=[positions[paper_id][1] for paper_id in node_ids],
+        mode="markers+text",
+        text=[f"#{paper_id}" for paper_id in node_ids],
+        textposition="bottom center",
+        textfont={"size": 10, "color": ui.GRAPH_TEXT},
+        customdata=[
+            [
+                node_data[paper_id][1],
+                node_data[paper_id][2] or "Year unknown",
+                "Selected paper" if paper_id == selected_id else band_by_paper[paper_id],
+                "—" if paper_id == selected_id else f"{score_by_paper[paper_id]:.0%}",
+            ]
+            for paper_id in node_ids
+        ],
+        hovertemplate=(
+            "%{customdata[0]}<br>Year: %{customdata[1]}"
+            "<br>%{customdata[2]} · %{customdata[3]}<extra></extra>"
+        ),
+        marker={
+            "size": [
+                40 if paper_id == selected_id
+                else 24 + 14 * score_by_paper[paper_id]
+                for paper_id in node_ids
+            ],
+            "color": [
+                ui.GRAPH_GOLD if paper_id == selected_id
+                else ui.GRAPH_CYAN
+                for paper_id in node_ids
+            ],
+            "line": {
+                "width": 2,
+                "color": [
+                    ui.GRAPH_GOLD_BORDER if paper_id == selected_id
+                    else ui.GRAPH_CYAN_BORDER
+                    for paper_id in node_ids
+                ],
+            },
+        },
+        name="Publications",
+        showlegend=False,
+    ))
+    figure.update_layout(
+        height=560,
+        margin={"l": 24, "r": 24, "t": 28, "b": 50},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0},
+        xaxis={"visible": False, "showgrid": False, "zeroline": False},
+        yaxis={"visible": False, "showgrid": False, "zeroline": False, "scaleanchor": "x"},
+        hovermode="closest",
+        dragmode="pan",
+    )
+    ui.apply_plotly_theme(figure)
+    return figure, len(node_ids), len(ordered_rows), graph_truncated
+
+
+def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_limit=160):
     unique_rows = _unique_collaborations(rows)
     graph_truncated = len(unique_rows) > edge_limit
     ordered_rows = unique_rows[:edge_limit]
@@ -146,6 +345,7 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
             researchers.setdefault(researcher_id, {
                 "id": researcher_id,
                 "name": str(row[f"{side}_name"]),
+                "email": row.get(f"{side}_email"),
                 "institution": str(row.get(f"{side}_institution") or "Institution not listed"),
             })
 
@@ -177,70 +377,37 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
         ]
 
     researcher_ids = sorted(researchers)
-    positions = {}
-    if selected_researcher_id is not None and int(selected_researcher_id) in researchers:
-        selected_id = int(selected_researcher_id)
-        peers = [researcher_id for researcher_id in researcher_ids if researcher_id != selected_id]
-        positions[selected_id] = (0.0, 0.0)
-        for index, researcher_id in enumerate(peers):
-            angle = 2 * math.pi * index / max(1, len(peers))
-            positions[researcher_id] = (math.cos(angle), math.sin(angle))
-    else:
-        for index, researcher_id in enumerate(researcher_ids):
-            angle = 2 * math.pi * index / max(1, len(researcher_ids))
-            positions[researcher_id] = (math.cos(angle), math.sin(angle))
-
-    figure = go.Figure()
-    for existing, label, color, dash in (
-        (True, "Already co-authored", "#2563EB", "solid"),
-        (False, "Potential opportunity", "#64748B", "dash"),
-    ):
-        subset = [row for row in ordered_rows if bool(int(row["already_coauthored"])) == existing]
-        if not subset:
+    network = nx.Graph()
+    network.add_nodes_from(researcher_ids)
+    graph_edges = []
+    for row in ordered_rows:
+        first = int(row["r1_id"])
+        second = int(row["r2_id"])
+        if first not in researchers or second not in researchers:
             continue
-        line_x = []
-        line_y = []
-        hover_x = []
-        hover_y = []
-        hover_data = []
-        for row in subset:
-            first = int(row["r1_id"])
-            second = int(row["r2_id"])
-            if first not in positions or second not in positions:
-                continue
-            x1, y1 = positions[first]
-            x2, y2 = positions[second]
-            line_x.extend((x1, x2, None))
-            line_y.extend((y1, y2, None))
-            hover_x.append((x1 + x2) / 2)
-            hover_y.append((y1 + y2) / 2)
-            hover_data.append([
-                row["r1_name"], row["r2_name"], int(row["shared_topic_count"]),
-                str(row.get("shared_topics") or "Not listed"), label,
-            ])
-        figure.add_trace(go.Scatter(
-            x=line_x,
-            y=line_y,
-            mode="lines",
-            line={"color": color, "width": 2, "dash": dash},
-            name=label,
-            showlegend=True,
-            hoverinfo="skip",
-        ))
-        if hover_data:
-            figure.add_trace(go.Scatter(
-                x=hover_x,
-                y=hover_y,
-                mode="markers",
-                marker={"size": 12, "color": "rgba(0,0,0,0.01)"},
-                customdata=hover_data,
-                hovertemplate=(
-                    "%{customdata[0]} ↔ %{customdata[1]}"
-                    "<br>Shared topics: %{customdata[2]} (%{customdata[3]})"
-                    "<br>Status: %{customdata[4]}<extra></extra>"
-                ),
-                showlegend=False,
-            ))
+        existing = bool(int(row["already_coauthored"]))
+        shared_count = int(row["shared_topic_count"])
+        label = "CO-AUTHORED" if existing else "SHARED TOPICS"
+        group = "Already co-authored" if existing else "Potential opportunity"
+        color = ui.GRAPH_CYAN if existing else ui.GRAPH_PINK
+        network.add_edge(first, second, weight=max(1, shared_count))
+        graph_edges.append({
+            "source": first,
+            "target": second,
+            "label": label,
+            "detail": (
+                f"{ui.researcher_contact_label(row['r1_name'], row.get('r1_email'))} ↔ "
+                f"{ui.researcher_contact_label(row['r2_name'], row.get('r2_email'))} · "
+                f"{shared_count} shared topics: {row.get('shared_topics') or 'Not listed'} · "
+                f"{group}"
+            ),
+            "color": color,
+            "dash": "solid" if existing else "dash",
+            "group": group,
+        })
+    positions = _collaboration_layout(network, selected_researcher_id)
+    figure = go.Figure()
+    ui.add_graph_edges(figure, graph_edges, positions, label_limit=8)
 
     if researchers:
         root_id = int(selected_researcher_id) if selected_researcher_id is not None else None
@@ -250,17 +417,32 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
             mode="markers+text",
             text=[researchers[researcher_id]["name"] for researcher_id in researcher_ids],
             textposition="bottom center",
-            textfont={"size": 10},
+            textfont={"size": 10, "color": ui.GRAPH_TEXT},
             customdata=[
-                [researchers[researcher_id]["name"], researchers[researcher_id]["institution"]]
+                [
+                    ui.researcher_contact_label(
+                        researchers[researcher_id]["name"],
+                        researchers[researcher_id]["email"],
+                    ),
+                    researchers[researcher_id]["institution"],
+                ]
                 for researcher_id in researcher_ids
             ],
-            hovertemplate="%{customdata[0]}<br>%{customdata[1]}<extra></extra>",
+            hovertemplate=(
+                "%{customdata[0]}<br>Institution: %{customdata[1]}<extra></extra>"
+            ),
             marker={
-                "size": [28 if researcher_id == root_id else 20 for researcher_id in researcher_ids],
-                "color": ["#2563EB" if researcher_id == root_id else "#93C5FD"
+                "size": [38 if researcher_id == root_id else 30 for researcher_id in researcher_ids],
+                "color": [ui.GRAPH_GOLD if researcher_id == root_id else ui.GRAPH_CYAN
                           for researcher_id in researcher_ids],
-                "line": {"width": 1.5, "color": "#1D4ED8"},
+                "line": {
+                    "width": 2,
+                    "color": [
+                        ui.GRAPH_GOLD_BORDER if researcher_id == root_id
+                        else ui.GRAPH_CYAN_BORDER
+                        for researcher_id in researcher_ids
+                    ],
+                },
             },
             name="Researchers",
             showlegend=False,
@@ -269,12 +451,11 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
     figure.update_layout(
         height=520,
         margin={"l": 20, "r": 20, "t": 28, "b": 40},
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
         dragmode="pan",
         hovermode="closest",
         xaxis={"visible": False, "showgrid": False, "zeroline": False},
         yaxis={"visible": False, "showgrid": False, "zeroline": False},
         legend={"orientation": "h", "y": 1.02, "x": 0},
     )
+    ui.apply_plotly_theme(figure)
     return figure, len(researchers), len(ordered_rows), graph_truncated

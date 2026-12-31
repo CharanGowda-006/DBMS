@@ -39,6 +39,13 @@ class CitationPageTests(unittest.TestCase):
             return self.metadata
         if "FROM CITES c" in sql:
             return pd.DataFrame([{"citing_p_id": 1, "cited_p_id": 2}])
+        if "FROM AUTHORS a" in sql:
+            return pd.DataFrame([{
+                "author_order": 1,
+                "r_name": "Researcher One",
+                "email": "researcher@example.org",
+                "institution": "Research Institute",
+            }])
         return pd.DataFrame()
 
     def test_controls_load_only_approved_papers(self):
@@ -83,6 +90,10 @@ class CitationPageTests(unittest.TestCase):
             "### Publication Details",
         ):
             self.assertIn(heading, headings)
+        self.assertTrue(any(
+            "Researcher One <researcher@example.org>" in item.value
+            for item in app.text
+        ))
 
     def test_empty_traversal_shows_root_graph_and_empty_state(self):
         with patch.object(auth, "require_login"), patch.object(

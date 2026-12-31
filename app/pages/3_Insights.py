@@ -8,6 +8,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import db
+import ui
 from insights import (
     COLLABORATION_FILTERS,
     OVERLAP_BANDS,
@@ -16,6 +17,7 @@ from insights import (
     compare_sets,
     filter_collaborations,
     filter_similar_papers,
+    paper_similarity_figure,
     similarity_metrics,
 )
 
@@ -27,10 +29,19 @@ _GRAPH_EDGE_LIMIT = 160
 _RECOMMENDATION_LIMIT = 8
 
 
+def _researcher_option_label(researcher):
+    contact = ui.researcher_contact_label(
+        researcher["r_name"],
+        researcher.get("email"),
+    )
+    institution = researcher.get("institution") or "Institution not listed"
+    return f"{contact} — {institution}"
+
+
 @st.cache_data(ttl=30, show_spinner=False)
 def _load_researchers():
     return db.query(
-        """SELECT DISTINCT r.r_id, r.r_name, r.institution
+        """SELECT DISTINCT r.r_id, r.r_name, r.email, r.institution
            FROM RESEARCHER r
            JOIN AUTHORS a ON a.r_id = r.r_id
            JOIN PAPER p ON p.p_id = a.p_id
@@ -43,8 +54,10 @@ def _load_researchers():
 @st.cache_data(ttl=30, show_spinner=False)
 def _load_collaborations(researcher_id):
     return db.query(
-        """SELECT c.r1_id, c.r1_name, r1.institution AS r1_institution,
-                  c.r2_id, c.r2_name, r2.institution AS r2_institution,
+        """SELECT c.r1_id, c.r1_name, r1.email AS r1_email,
+                  r1.institution AS r1_institution,
+                  c.r2_id, c.r2_name, r2.email AS r2_email,
+                  r2.institution AS r2_institution,
                   c.shared_topic_count, c.shared_topics, c.already_coauthored
            FROM v_collaborators c
            JOIN RESEARCHER r1 ON r1.r_id = c.r1_id
@@ -101,7 +114,7 @@ def _paper_comparison(paper_ids):
         params,
     ).to_dict("records")
     authors = db.query(
-        f"""SELECT a.p_id, a.author_order, r.r_name
+        f"""SELECT a.p_id, a.author_order, r.r_name, r.email
             FROM AUTHORS a
             JOIN RESEARCHER r ON r.r_id = a.r_id
             JOIN PAPER p ON p.p_id = a.p_id
@@ -138,7 +151,8 @@ def _paper_comparison(paper_ids):
         int(paper["p_id"]): {
             **paper,
             "authors": [
-                row["r_name"] for row in authors
+                ui.researcher_contact_label(row["r_name"], row.get("email"))
+                for row in authors
                 if int(row["p_id"]) == int(paper["p_id"])
             ],
             "topics": [
@@ -236,8 +250,7 @@ with tab_collab:
                 options=selection_ids,
                 format_func=lambda researcher_id: (
                     "All Researchers" if researcher_id is None else
-                    f"{researcher_by_id[researcher_id]['r_name']} — "
-                    f"{researcher_by_id[researcher_id].get('institution') or 'Institution not listed'}"
+                    _researcher_option_label(researcher_by_id[researcher_id])
                 ),
                 key="insights_researcher",
             )
@@ -256,7 +269,10 @@ with tab_collab:
         )
         metrics = collaboration_metrics(scoped_rows)
         scope_label = (
-            researcher_by_id[selected_researcher_id]["r_name"]
+            ui.researcher_contact_label(
+                researcher_by_id[selected_researcher_id]["r_name"],
+                researcher_by_id[selected_researcher_id].get("email"),
+            )
             if selected_researcher_id is not None else "All researchers"
         )
         st.caption(
@@ -287,7 +303,9 @@ with tab_collab:
                 config={"scrollZoom": True, "displaylogo": False},
             )
             st.caption(
-                "Solid blue: already co-authored · Dashed gray: potential collaboration opportunity"
+                "Teal solid: already co-authored · Lavender dashed: potential opportunity · "
+                "Coral: selected researcher. Hover edges for shared topics; labels are "
+                "suppressed on dense networks."
             )
             if graph_truncated:
                 st.warning(
@@ -300,18 +318,29 @@ with tab_collab:
             for rank, row in enumerate(collaboration_rows[:_RECOMMENDATION_LIMIT], 1):
                 if selected_researcher_id is None:
                     partner_name = f"{row['r1_name']} & {row['r2_name']}"
+                    contact = (
+                        f"{ui.researcher_contact_label(row['r1_name'], row.get('r1_email'))}; "
+                        f"{ui.researcher_contact_label(row['r2_name'], row.get('r2_email'))}"
+                    )
                     institution = (
                         f"{row.get('r1_institution') or 'Institution not listed'} · "
                         f"{row.get('r2_institution') or 'Institution not listed'}"
                     )
                 elif int(row["r1_id"]) == int(selected_researcher_id):
                     partner_name = row["r2_name"]
+                    contact = ui.researcher_contact_label(
+                        partner_name, row.get("r2_email")
+                    )
                     institution = row.get("r2_institution") or "Institution not listed"
                 else:
                     partner_name = row["r1_name"]
+                    contact = ui.researcher_contact_label(
+                        partner_name, row.get("r1_email")
+                    )
                     institution = row.get("r1_institution") or "Institution not listed"
                 with st.container(border=True):
                     st.markdown(f"**{escape(str(rank))}. {escape(str(partner_name))}**")
+                    st.text(f"Contact: {contact}")
                     st.text(f"Institution: {institution}")
                     st.text(f"Shared topics ({row['shared_topic_count']}): {row['shared_topics']}")
                     status = (
@@ -323,11 +352,18 @@ with tab_collab:
                 with st.expander(f"Show remaining {len(collaboration_rows) - _RECOMMENDATION_LIMIT} recommendations"):
                     for row in collaboration_rows[_RECOMMENDATION_LIMIT:]:
                         if selected_researcher_id is None:
-                            name = f"{row['r1_name']} & {row['r2_name']}"
+                            name = (
+                                f"{ui.researcher_contact_label(row['r1_name'], row.get('r1_email'))} "
+                                f"& {ui.researcher_contact_label(row['r2_name'], row.get('r2_email'))}"
+                            )
                         elif int(row["r1_id"]) == int(selected_researcher_id):
-                            name = row["r2_name"]
+                            name = ui.researcher_contact_label(
+                                row["r2_name"], row.get("r2_email")
+                            )
                         else:
-                            name = row["r1_name"]
+                            name = ui.researcher_contact_label(
+                                row["r1_name"], row.get("r1_email")
+                            )
                         st.text(
                             f"{name} · {row['shared_topic_count']} shared topics · "
                             f"{row['shared_topics']} · "
@@ -337,18 +373,23 @@ with tab_collab:
             with st.expander("Advanced Collaboration Results"):
                 advanced = pd.DataFrame(collaboration_rows).rename(columns={
                     "r1_name": "Researcher 1",
+                    "r1_email": "Email 1",
                     "r2_name": "Researcher 2",
+                    "r2_email": "Email 2",
                     "shared_topic_count": "Shared Topic Count",
                     "shared_topics": "Shared Topics",
                     "already_coauthored": "Already Co-authored?",
                 })
+                for email_column in ("Email 1", "Email 2"):
+                    if email_column not in advanced.columns:
+                        advanced[email_column] = "Email unavailable"
                 advanced["Already Co-authored?"] = advanced["Already Co-authored?"].map(
                     {1: "Yes", 0: "No"}
                 )
                 st.dataframe(
                     advanced[[
-                        "Researcher 1", "Researcher 2", "Shared Topic Count",
-                        "Shared Topics", "Already Co-authored?",
+                        "Researcher 1", "Email 1", "Researcher 2", "Email 2",
+                        "Shared Topic Count", "Shared Topics", "Already Co-authored?",
                     ]],
                     width="stretch",
                     hide_index=True,
@@ -420,6 +461,34 @@ with tab_sim:
             if not filtered_similarity:
                 st.info("No similar papers match the current filters.")
             else:
+                st.markdown("### Paper Similarity Network")
+                st.caption(
+                    "The selected publication is at the center. Connected publications "
+                    "are ranked by weighted topic and keyword similarity; these links are "
+                    "similarity relationships, not citations."
+                )
+                figure, graph_nodes, graph_edges, graph_truncated = paper_similarity_figure(
+                    filtered_similarity,
+                    selected_paper_id,
+                )
+                st.plotly_chart(
+                    figure,
+                    width="stretch",
+                    config={"scrollZoom": True, "displaylogo": False},
+                    key=f"insights_similarity_network_{selected_paper_id}",
+                )
+                st.caption(
+                    f"{graph_nodes} publications · {graph_edges} similarity relationships · "
+                    "Coral marks the selected paper; teal marks matches. Edge color shows "
+                    "overlap category, and node size reflects similarity score. Hover edges "
+                    "for shared topics and keywords."
+                )
+                if graph_truncated:
+                    st.warning(
+                        "The graph shows the 40 highest-scoring matches. "
+                        "The ranked results below include every match."
+                    )
+
                 st.markdown("### Most Similar Publications")
                 ranked_papers = filtered_similarity[:12]
                 for start in range(0, len(ranked_papers), 2):

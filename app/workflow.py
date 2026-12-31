@@ -617,7 +617,10 @@ def list_pending_publications():
     return db.query(
         """SELECT p.p_id, p.p_title, p.abstract, p.pub_year, w.submitted_at,
                   u.user_id AS owner_user_id, u.full_name AS owner_name,
-                  (SELECT GROUP_CONCAT(r.r_name ORDER BY a.author_order SEPARATOR ', ')
+                  (SELECT GROUP_CONCAT(
+                              CONCAT(r.r_name, ' <', r.email, '>')
+                              ORDER BY a.author_order SEPARATOR ', '
+                           )
                    FROM AUTHORS a JOIN RESEARCHER r ON r.r_id = a.r_id
                    WHERE a.p_id = p.p_id) AS authors,
                   (SELECT GROUP_CONCAT(t.t_name ORDER BY t.t_name SEPARATOR ', ')
@@ -902,7 +905,7 @@ def get_project(project_id):
 
 def list_project_team(project_id):
     return db.query(
-        """SELECT r.r_id, r.r_name, r.institution
+        """SELECT r.r_id, r.r_name, r.email, r.institution
            FROM WORKS_ON wo JOIN RESEARCHER r ON r.r_id = wo.r_id
            WHERE wo.project_id = %s ORDER BY r.r_name, r.r_id""",
         (int(project_id),),
@@ -928,7 +931,7 @@ def list_shared_project_pairs():
 
 def list_shared_researchers(project1_id, project2_id):
     return db.query(
-        """SELECT r.r_id, r.r_name, r.institution
+        """SELECT r.r_id, r.r_name, r.email, r.institution
            FROM WORKS_ON a
            JOIN WORKS_ON b ON b.r_id = a.r_id
            JOIN RESEARCHER r ON r.r_id = a.r_id

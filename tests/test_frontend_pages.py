@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -44,7 +45,9 @@ class FrontendPageTests(unittest.TestCase):
             ui.install_styles()
 
         styles = markdown.call_args.args[0]
-        self.assertIn('html, body {', styles)
+        self.assertIn("color-scheme: light;", styles)
+        self.assertIn("--primary-color: #6064B5;", styles)
+        self.assertIn('[data-testid="stSidebar"]', styles)
         self.assertNotIn('[class*="st-"]', styles)
         self.assertNotIn("material-symbols-rounded", styles)
         self.assertNotIn("font-size: 0", styles)
@@ -104,12 +107,12 @@ class FrontendPageTests(unittest.TestCase):
                     {"metric": "PROJECTS", "value": 3},
                     {"metric": "CONFERENCES", "value": 2},
                 ])
-            if "GROUP_CONCAT(r.r_name" in sql:
+            if "GROUP_CONCAT" in sql and "RESEARCHER" in sql:
                 return pd.DataFrame([{
                     "p_id": 1,
                     "p_title": "Approved Paper",
                     "pub_year": 2024,
-                    "authors": "Researcher One",
+                    "authors": "Researcher One <researcher@example.org>",
                     "topics": "Computer Vision",
                 }])
             if "UNION ALL" in sql and "table_name" in sql:
@@ -127,10 +130,119 @@ class FrontendPageTests(unittest.TestCase):
         self.assertFalse(app.exception, [str(error.value) for error in app.exception])
         self.assertTrue(any("Welcome back, Student One" in item.value for item in app.title))
         self.assertTrue(any("Approved Paper" in item.value for item in app.markdown))
+        self.assertTrue(any(
+            "Researcher One <researcher@example.org>" in item.value
+            for item in app.caption
+        ))
         self.assertEqual([call.kwargs["label"] for call in page_link.call_args_list], [
             "Explore Publications", "Find Collaborators",
             "Explore Citations", "Browse Projects",
         ])
+
+    def test_overview_renders_conference_and_topic_charts(self):
+        user = {"full_name": "Student One", "role": "STUDENT"}
+
+        def query(sql, params=None):
+            if "v_papers_per_year" in sql:
+                return pd.DataFrame([
+                    {"pub_year": 2023, "paper_count": 2},
+                    {"pub_year": 2024, "paper_count": 3},
+                ])
+            if "v_papers_per_conference" in sql:
+                return pd.DataFrame([
+                    {
+                        "c_id": 1,
+                        "c_name": "International Conference on Machine Learning 2024",
+                        "paper_count": 10,
+                    },
+                    {
+                        "c_id": 2,
+                        "c_name": "International Conference on Machine Learning 2025",
+                        "paper_count": 7,
+                    },
+                    {
+                        "c_id": 3,
+                        "c_name": "IEEE Conference on Computer Vision",
+                        "paper_count": 4,
+                    },
+                    {"c_id": None, "c_name": "No conference", "paper_count": 20},
+                ])
+            if "AS demo_count" in sql:
+                return pd.DataFrame([{"demo_count": 15}])
+            if "v_papers_per_topic" in sql:
+                return pd.DataFrame([
+                    {"t_id": 1, "t_name": "Databases", "paper_count": 3},
+                    {"t_id": 2, "t_name": "Networks", "paper_count": 2},
+                ])
+            if "v_project_team" in sql:
+                return pd.DataFrame(columns=[
+                    "project_id", "project_name", "r_id", "r_name", "email",
+                    "institution",
+                ])
+            if "v_project_datasets" in sql:
+                return pd.DataFrame(columns=[
+                    "project_id", "dataset_id", "project_name", "dataset_name", "source",
+                ])
+            raise AssertionError(f"Unexpected overview query: {sql}")
+
+        with patch.object(auth, "require_login", return_value=user), patch.object(
+            db, "query", side_effect=query
+        ):
+            app = AppTest.from_file(str(ROOT / "app" / "pages" / "1_Overview.py")).run()
+
+        self.assertFalse(app.exception, [str(error.value) for error in app.exception])
+        self.assertTrue(any(
+            item.value == "Publications by Conference" for item in app.subheader
+        ))
+        self.assertTrue(any(
+            item.value == "Research Topic Mix" for item in app.subheader
+        ))
+        conference_chart = json.loads(app.get("plotly_chart")[0].proto.spec)
+        conference_labels = conference_chart["data"][0]["y"]
+        self.assertEqual(len(conference_labels), len(set(conference_labels)))
+        self.assertEqual(len(conference_labels), 3)
+        self.assertTrue(any("<br>" in label for label in conference_labels))
+        self.assertTrue(any(
+            "20 approved publications have no conference assigned" in item.value
+            for item in app.caption
+        ))
+        self.assertTrue(any(
+            "Includes 15 synthetic [DEMO] papers" in item.value
+            for item in app.caption
+        ))
+        self.assertEqual(
+            [metric.label for metric in app.metric],
+            ["Approved Publications", "Research Topics", "Conferences"],
+        )
+
+    def test_researcher_search_results_show_contact_email(self):
+        user = {"full_name": "Student One", "role": "STUDENT"}
+        search_results = pd.DataFrame([{
+            "result_type": "researcher",
+            "ref_id": 17,
+            "label": "Researcher Person",
+            "detail": "Author of matched paper; Research Institute",
+        }])
+        contacts = pd.DataFrame([{
+            "r_id": 17,
+            "email": "researcher@example.org",
+        }])
+
+        with patch.object(auth, "require_login", return_value=user), patch.object(
+            db, "call_proc", return_value=search_results
+        ), patch.object(db, "query", return_value=contacts) as query:
+            app = AppTest.from_file(str(ROOT / "app" / "pages" / "2_Search.py")).run()
+            app.text_input[0].set_value("Researcher Person")
+            app.button[0].click().run()
+
+        self.assertFalse(app.exception, [str(error.value) for error in app.exception])
+        query.assert_called_once()
+        self.assertEqual(query.call_args.args[1], (17,))
+        self.assertIn("email", query.call_args.args[0])
+        self.assertEqual(
+            app.dataframe[0].value.iloc[0]["Email"],
+            "researcher@example.org",
+        )
 
     def test_add_paper_starts_with_smart_pdf_import_not_blank_manual_form(self):
         user = {"user_id": 7, "role": "TEACHER"}

@@ -41,6 +41,9 @@ Run the `basicSQL/` scripts in a MySQL client that supports `DELIMITER` directiv
 | **10** | `sql/60_auth_rbac.sql` | Additive authentication and approval tables | Accounts, ownership, workflow, reviews, audit |
 | **11** | `sql/61_visibility_views.sql` | Approved-only public discovery objects | Filtered views, `sp_search`, `sp_citations` |
 | **12** | `sql/62_researcher_email_unique.sql` | Concurrent-safe normalized researcher email uniqueness | Functional unique index |
+| **13** | `sql/63_paper_ingestion.sql` | Add storage for reviewed paper-import metadata | `PAPER_INGESTION` |
+| **Optional** | `sql/64_demo_citation_network.sql` | Add a clearly labeled synthetic citation graph | 18 demo papers, 47 demo-to-demo links, 12 links from seeded papers |
+| **Optional** | `sql/65_demo_conference_distribution.sql` | Add varied synthetic conference counts for chart demonstrations | 15 demo papers distributed across the three seeded conferences |
 
 ---
 
@@ -86,10 +89,23 @@ mysql -u root -p -e "SOURCE sql/62_researcher_email_unique.sql"
 
 Before applying the third migration, run its documented duplicate-check query and resolve any normalized duplicate researcher emails manually. It adds a functional unique index only. `PAPER_WORKFLOW` stores new publication states. A paper with no row is a legacy APPROVED paper; no owner is fabricated for legacy records. The second migration filters non-approved records out of public search, citation traversal, collaboration, similarity, and publication analytics.
 
+### 9. `sql/63_paper_ingestion.sql`
+Adds the `PAPER_INGESTION` table for reviewed import metadata and private PDF storage references. It does not modify existing papers or workflow records.
+
 Create the initial administrator only after these migrations:
 
 ```powershell
 python -m app.bootstrap_admin
 ```
+
+### Optional citation graph fixture
+
+After loading the canonical seed and applying the visibility migrations, you can run `sql/64_demo_citation_network.sql` in MySQL Workbench to populate the citation explorer with a larger branching network. It adds 18 clearly marked synthetic papers and citation links without deleting or updating existing records. It is safe to run again; existing demo papers and edges are skipped. Synthetic papers have no authors and are visible as approved legacy records under the existing visibility rules.
+
+This fixture is only for demonstrating graph navigation; its publication titles and citation relationships are generated examples, not bibliographic facts. Do not mix it into the canonical `sql/seed.sql`.
+
+### Optional conference chart fixture
+
+After loading the canonical seed and applying the visibility migrations, run `sql/65_demo_conference_distribution.sql` in MySQL Workbench to make the Overview conference chart more illustrative. It adds 8, 5, and 2 synthetic papers to the three seeded conferences, respectively; with the original seed records, the resulting counts are 10, 7, and 4. Every inserted title is prefixed with `[DEMO]`. The script is additive and safe to rerun; it does not change existing records. Do not mix it into the canonical `sql/seed.sql`.
 
 It prompts for an administrator name, email, and hidden password and cannot create a second administrator.

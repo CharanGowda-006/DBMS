@@ -21,13 +21,21 @@ class InsightsPageTests(unittest.TestCase):
     def _query(self, sql, params=None):
         if "FROM RESEARCHER" in sql and "v_collaborators" not in sql:
             return pd.DataFrame([
-                {"r_id": 1, "r_name": "Alice", "institution": "Institute A"},
-                {"r_id": 2, "r_name": "Bob", "institution": "Institute B"},
+                {
+                    "r_id": 1, "r_name": "Alice", "email": "alice@example.org",
+                    "institution": "Institute A",
+                },
+                {
+                    "r_id": 2, "r_name": "Bob", "email": "bob@example.org",
+                    "institution": "Institute B",
+                },
             ])
         if "FROM v_collaborators" in sql:
             return pd.DataFrame([{
                 "r1_id": 1, "r1_name": "Alice", "r1_institution": "Institute A",
+                "r1_email": "alice@example.org",
                 "r2_id": 2, "r2_name": "Bob", "r2_institution": "Institute B",
+                "r2_email": "bob@example.org",
                 "shared_topic_count": 2, "shared_topics": "AI, Vision",
                 "already_coauthored": 0,
             }])
@@ -75,6 +83,14 @@ class InsightsPageTests(unittest.TestCase):
 
         self.assertFalse(app.exception, [str(error.value) for error in app.exception])
         self.assertTrue(any("Paper Two" in item.value for item in app.text))
+        self.assertTrue(any(
+            "Alice <alice@example.org>" in item.value
+            and "Bob <bob@example.org>" in item.value
+            for item in app.text
+        ))
+        self.assertIn("### Paper Similarity Network", [
+            item.value for item in app.markdown
+        ])
         statements = [call.args[0] for call in query.call_args_list]
         researcher_statement = next(
             statement for statement in statements if "FROM RESEARCHER r" in statement

@@ -2,6 +2,7 @@ import unittest
 
 from app.citation_graph import (
     build_citation_graph,
+    citation_figure,
     graph_paper_ids,
     validate_depth,
 )
@@ -31,6 +32,24 @@ class CitationGraphTests(unittest.TestCase):
             [(1, 2), (2, 3)],
         )
         self.assertEqual([node["depth"] for node in graph["nodes"]], [0, 1, 2])
+        self.assertEqual(graph["nodes"][0]["outgoing_count"], 1)
+
+        figure = citation_figure(graph)
+        self.assertEqual(figure.data[0].mode, "lines")
+        annotations = list(figure.layout.annotations)
+        self.assertEqual(sum(annotation.showarrow for annotation in annotations), 2)
+        self.assertEqual(
+            [annotation.text for annotation in annotations if not annotation.showarrow],
+            ["CITES", "CITES"],
+        )
+        self.assertEqual(figure.layout.paper_bgcolor, "#FFFFFF")
+        self.assertIn("Traversal depth", figure.layout.xaxis.title.text)
+        self.assertEqual(list(figure.layout.xaxis.ticktext), [
+            "Selected paper", "Depth 1", "Depth 2",
+        ])
+        x_by_depth = {node["depth"]: node["x"] for node in graph["nodes"]}
+        self.assertLess(x_by_depth[0], x_by_depth[1])
+        self.assertLess(x_by_depth[1], x_by_depth[2])
 
     def test_reverse_traversal_does_not_reverse_actual_citation_arrows(self):
         traversal = [
@@ -89,6 +108,23 @@ class CitationGraphTests(unittest.TestCase):
             "forward",
         )
         self.assertEqual(graph["edges"], [{"citing_p_id": 1, "cited_p_id": 2}])
+
+    def test_renderer_accepts_saved_graphs_without_degree_metadata(self):
+        graph = build_citation_graph(
+            1,
+            [{"depth": 1, "p_id": 2, "path": ",1,2,"}],
+            [paper(1), paper(2)],
+            [{"citing_p_id": 1, "cited_p_id": 2}],
+            "forward",
+        )
+        for node in graph["nodes"]:
+            node.pop("incoming_count")
+            node.pop("outgoing_count")
+
+        figure = citation_figure(graph)
+
+        self.assertEqual(list(figure.data[-1].customdata[0][4:]), [0, 0])
+        self.assertEqual(list(figure.data[-1].marker.size), [22])
 
     def test_paths_through_unapproved_papers_are_excluded(self):
         graph = build_citation_graph(

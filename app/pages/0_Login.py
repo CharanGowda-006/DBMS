@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 
 logger = logging.getLogger(__name__)
-left, center, right = st.columns([1, 1.15, 1])
+_, center, _ = st.columns([1, 2.4, 1])
 with center:
     with st.container(width=480, border=True):
         st.markdown("### 🔬 ResearchNet")

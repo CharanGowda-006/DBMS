@@ -69,7 +69,10 @@ try:
     st.subheader("Recent Publications")
     recent = db.query(
         """SELECT p.p_id, p.p_title, p.pub_year,
-                  (SELECT GROUP_CONCAT(r.r_name ORDER BY a.author_order SEPARATOR ', ')
+                  (SELECT GROUP_CONCAT(
+                              CONCAT(r.r_name, ' <', r.email, '>')
+                              ORDER BY a.author_order SEPARATOR ', '
+                           )
                    FROM AUTHORS a JOIN RESEARCHER r ON r.r_id = a.r_id
                    WHERE a.p_id = p.p_id) AS authors,
                   (SELECT GROUP_CONCAT(t.t_name ORDER BY t.t_name SEPARATOR ', ')

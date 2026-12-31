@@ -116,7 +116,7 @@ else:
                             )
                             st.write(details["abstract"] or "No abstract available.")
                             authors = db.query(
-                                """SELECT r.r_name
+                                """SELECT r.r_name, r.email
                                    FROM AUTHORS a
                                    JOIN RESEARCHER r ON r.r_id = a.r_id
                                    JOIN PAPER p ON p.p_id = a.p_id
@@ -138,7 +138,10 @@ else:
                             )
                             if not authors.empty:
                                 st.caption(
-                                    "Authors: " + ", ".join(authors["r_name"].astype(str))
+                                    "Authors: " + ", ".join(
+                                        ui.researcher_contact_label(row["r_name"], row["email"])
+                                        for row in authors.to_dict("records")
+                                    )
                                 )
                             if not topics.empty:
                                 st.caption(
@@ -150,6 +153,24 @@ else:
                         "label": "Name",
                         "detail": "Related information",
                     })
+                    if kind == "researcher":
+                        researcher_ids = [int(value) for value in subset["ref_id"]]
+                        placeholders = ", ".join(["%s"] * len(researcher_ids))
+                        contacts = db.query(
+                            f"""SELECT r_id, email FROM RESEARCHER
+                                WHERE r_id IN ({placeholders})""",
+                            tuple(researcher_ids),
+                        )
+                        email_by_id = {
+                            int(row["r_id"]): row["email"]
+                            for _, row in contacts.iterrows()
+                        }
+                        display["Email"] = display["ID"].map(email_by_id).fillna(
+                            "Email unavailable"
+                        )
+                        display = display[[
+                            "ID", "Name", "Email", "Related information",
+                        ]]
                     st.dataframe(
                         display,
                         width="stretch",
