@@ -3,6 +3,7 @@ import streamlit as st
 import db
 import workflow
 from paper_ingestion.ai_extractor import ai_settings, extract_paper_with_ai
+from paper_ingestion.gemini_extractor import extract_paper_with_gemini
 from paper_ingestion.entity_matcher import (
     exact_duplicate,
     match_references,
@@ -274,32 +275,53 @@ def render_smart_import():
             f"File: {uploaded.name} · "
             f"{uploaded.size / (1024 * 1024):.2f} MB"
         )
-        configured = bool(ai_settings()["api_key"])
+        settings = ai_settings()
+        default_mode = (
+            0 if settings.get("gemini_api_key") else 1 if settings.get("api_key") else 2
+        )
         mode = st.radio(
             "Extraction method",
-            ["OpenAI AI extraction", "Local parser"],
-            index=0 if configured else 1,
+            ["Gemini AI extraction", "OpenAI AI extraction", "Local parser"],
+            index=default_mode,
             key=f"{_PREFIX}method",
         )
         consent = False
-        if mode == "OpenAI AI extraction":
+        provider = None
+        configured = False
+        if mode == "Gemini AI extraction":
+            provider = "Gemini"
+            configured = bool(settings.get("gemini_api_key"))
             if not configured:
-                st.info("Set OPENAI_API_KEY in the project .env file to enable AI extraction.")
+                st.info("Set GEMINI_API_KEY in the project .env file to enable Gemini.")
+            st.caption(
+                "Gemini receives the PDF. Free-tier eligibility and quotas vary; "
+                "paid-tier projects may incur charges. Google may use free-tier "
+                "data to improve its products."
+            )
+        elif mode == "OpenAI AI extraction":
+            provider = "OpenAI"
+            configured = bool(settings.get("api_key"))
+            if not configured:
+                st.info("Set OPENAI_API_KEY in the project .env file to enable OpenAI.")
             st.caption(
                 "AI extraction sends the uploaded PDF to OpenAI and may incur API charges."
             )
+        if provider:
             consent = st.checkbox(
-                "I agree to send this PDF to OpenAI for extraction.",
-                key=f"{_PREFIX}ai_consent",
+                f"I agree to send this PDF to {provider} for extraction.",
+                key=f"{_PREFIX}ai_consent_{provider.lower()}",
             )
         if st.button(
             "Extract Information", type="primary", key=f"{_PREFIX}extract",
-            disabled=mode == "OpenAI AI extraction" and not (configured and consent),
+            disabled=bool(provider) and not (configured and consent),
         ):
             try:
                 content = uploaded.getvalue()
                 with st.status("Extracting paper information", expanded=True) as status:
-                    if mode == "OpenAI AI extraction":
+                    if mode == "Gemini AI extraction":
+                        st.write("Extracting metadata and references with Gemini...")
+                        metadata = extract_paper_with_gemini(uploaded.name, content)
+                    elif mode == "OpenAI AI extraction":
                         st.write("Extracting metadata and references with OpenAI...")
                         metadata = extract_paper_with_ai(uploaded.name, content)
                     else:
