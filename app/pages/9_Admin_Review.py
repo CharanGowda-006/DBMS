@@ -8,15 +8,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import db
 import workflow
+from live_views import REFRESH_INTERVAL
 
 
 auth.require_role("ADMIN")
 st.title("Publication Review")
 st.caption("Review submissions and manage published-paper status.")
 
+
+@st.fragment(run_every=REFRESH_INTERVAL)
+def render_review_queue():
+    try:
+        pending = workflow.list_pending_publications()
+        st.subheader(f"Live Review Queue · {len(pending)} pending")
+        if not pending.empty:
+            st.dataframe(
+                pending[["p_id", "p_title", "owner_name"]].rename(columns={
+                    "p_id": "Paper ID", "p_title": "Publication", "owner_name": "Submitted by",
+                }),
+                width="stretch",
+                hide_index=True,
+            )
+    except Exception as exc:
+        st.error(db.friendly_error(exc))
+
+
+render_review_queue()
+st.button("Refresh review controls")
+
 try:
     pending = workflow.list_pending_publications()
-    st.subheader(f"Review Queue · {len(pending)} pending")
+    st.subheader("Review and decisions")
     if pending.empty:
         st.info("There are no publications awaiting review.")
     else:

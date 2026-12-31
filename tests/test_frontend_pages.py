@@ -215,6 +215,21 @@ class FrontendPageTests(unittest.TestCase):
             ["Approved Publications", "Research Topics", "Conferences"],
         )
 
+    def test_search_results_refresh_after_database_changes(self):
+        result = pd.DataFrame(columns=["result_type", "ref_id", "label", "detail"])
+        with patch.object(auth, "require_login"), patch.object(
+            db, "call_proc", side_effect=lambda *args: result.copy()
+        ) as search:
+            app = AppTest.from_file(str(ROOT / "app" / "pages" / "2_Search.py")).run()
+            app.text_input[0].set_value("vision")
+            app.button[0].click().run()
+            result.loc[0] = ["conference", 4, "Vision Conference", "2025"]
+            with patch.object(db, "query", return_value=pd.DataFrame()):
+                app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(search.call_count, 2)
+        self.assertIn("Vision Conference", app.dataframe[0].value["Name"].tolist())
+
     def test_researcher_search_results_show_contact_email(self):
         user = {"full_name": "Student One", "role": "STUDENT"}
         search_results = pd.DataFrame([{
