@@ -7,6 +7,7 @@ import mysql.connector
 from paper_ingestion import storage as paper_storage
 from paper_ingestion.entity_matcher import normalize_name
 from paper_ingestion.pdf_parser import PARSER_VERSION, validate_pdf
+from paper_ingestion.ai_extractor import AI_PARSER_VERSION
 from paper_ingestion.reference_parser import normalize_doi
 
 READ_ROLES = {"STUDENT", "TEACHER", "ADMIN"}
@@ -287,7 +288,9 @@ def submit_paper(
                     saved_upload["storage_key"],
                     saved_upload["sha256"],
                     saved_upload["file_size"],
-                    PARSER_VERSION,
+                    (AI_PARSER_VERSION
+                     if ingestion["metadata"].get("extraction_method") == "openai"
+                     else PARSER_VERSION),
                     json.dumps(ingestion["metadata"], ensure_ascii=False),
                 ),
             )
