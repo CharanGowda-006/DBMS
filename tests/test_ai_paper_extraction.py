@@ -78,7 +78,9 @@ class AIPaperExtractionTests(unittest.TestCase):
             with patch.object(ai, "_ENV_PATH", path), patch.dict(
                 os.environ, {"OPENAI_API_KEY": "env-key"}, clear=True
             ):
-                self.assertEqual(ai.ai_settings(), {"api_key": "env-key", "model": "file-model"})
+                settings = ai.ai_settings()
+                self.assertEqual(settings["api_key"], "env-key")
+                self.assertEqual(settings["model"], "file-model")
 
     def test_missing_key_and_invalid_pdf_do_not_call_api(self):
         with patch.object(ai, "ai_settings", return_value={"api_key": "", "model": "test"}):
