@@ -106,6 +106,21 @@ class CitationPageTests(unittest.TestCase):
         self.assertTrue(any("No citations found" in item.value for item in app.info))
         self.assertIn("### Citation Network", [element.value for element in app.markdown])
 
+    def test_open_exploration_requeries_after_database_changes(self):
+        traversal = pd.DataFrame([
+            {"depth": 1, "p_id": 2, "p_title": "Cited paper", "path": ",1,2,"},
+        ])
+        with patch.object(auth, "require_login"), patch.object(
+            db, "query", side_effect=self._query
+        ), patch.object(db, "call_proc", side_effect=[traversal, pd.DataFrame()]) as proc:
+            app = AppTest.from_file(str(ROOT / "app" / "pages" / "4_Citations.py")).run()
+            app.button[0].click().run()
+            app.run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(proc.call_count, 2)
+        self.assertTrue(any("No citations found" in item.value for item in app.info))
+
 
 if __name__ == "__main__":
     unittest.main()

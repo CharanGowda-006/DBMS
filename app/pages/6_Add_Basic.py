@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import db
 import auth
 import workflow
+from live_views import live_table
 
 auth.require_role("ADMIN")
 
@@ -47,10 +48,7 @@ with tab_res:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Researchers")
-    st.dataframe(
-        db.query("SELECT r_id AS ID, r_name AS Name, email AS Email, institution AS Institution FROM RESEARCHER ORDER BY r_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT r_id AS ID, r_name AS Name, email AS Email, institution AS Institution FROM RESEARCHER ORDER BY r_id DESC")
 
 # 2. CONFERENCE FORM
 with tab_conf:
@@ -78,10 +76,7 @@ with tab_conf:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Conferences")
-    st.dataframe(
-        db.query("SELECT c_id AS ID, c_name AS Name, c_year AS Year, c_location AS Location FROM CONFERENCE ORDER BY c_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT c_id AS ID, c_name AS Name, c_year AS Year, c_location AS Location FROM CONFERENCE ORDER BY c_id DESC")
 
 # 3. TOPIC FORM
 with tab_top:
@@ -101,10 +96,7 @@ with tab_top:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Topics")
-    st.dataframe(
-        db.query("SELECT t_id AS ID, t_name AS Topic FROM TOPIC ORDER BY t_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT t_id AS ID, t_name AS Topic FROM TOPIC ORDER BY t_id DESC")
 
 # 4. KEYWORD FORM
 with tab_key:
@@ -124,10 +116,7 @@ with tab_key:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Keywords")
-    st.dataframe(
-        db.query("SELECT key_id AS ID, keyword AS Keyword FROM KEYWORD ORDER BY key_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT key_id AS ID, keyword AS Keyword FROM KEYWORD ORDER BY key_id DESC")
 
 # 5. DATASET FORM
 with tab_data:
@@ -148,10 +137,7 @@ with tab_data:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Datasets")
-    st.dataframe(
-        db.query("SELECT dataset_id AS ID, name AS Name, source AS Source FROM DATASET ORDER BY dataset_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT dataset_id AS ID, name AS Name, source AS Source FROM DATASET ORDER BY dataset_id DESC")
 
 # 6. PROJECT FORM
 with tab_proj:
@@ -172,7 +158,4 @@ with tab_proj:
                     st.error(db.friendly_error(e))
 
     st.markdown("#### Existing Projects")
-    st.dataframe(
-        db.query("SELECT project_id AS ID, name AS Name, description AS Description FROM PROJECT ORDER BY project_id DESC"),
-        width="stretch", hide_index=True
-    )
+    live_table("SELECT project_id AS ID, name AS Name, description AS Description FROM PROJECT ORDER BY project_id DESC")

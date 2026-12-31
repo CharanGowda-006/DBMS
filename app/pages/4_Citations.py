@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import db
 import ui
+from live_views import REFRESH_INTERVAL, ensure_selection
 from citation_graph import (
     build_citation_graph,
     citation_figure,
@@ -183,172 +184,149 @@ def _show_paper_details(paper_id):
         st.text(", ".join(keywords["keyword"].astype(str)) if not keywords.empty else "None listed")
 
 
-st.title("Citation Network Explorer")
-st.caption("Explore how academic publications reference and influence one another.")
+@st.fragment(run_every=REFRESH_INTERVAL)
+def render_citations():
+    st.title("Citation Network Explorer")
+    st.caption("Explore how academic publications reference and influence one another.")
 
-try:
-    approved_papers = _fetch_approved_papers()
-    if approved_papers.empty:
-        st.info("No approved publications are available to explore.")
-    else:
-        paper_by_id = {
-            int(row["p_id"]): row.to_dict()
-            for _, row in approved_papers.iterrows()
-        }
-        with st.container(border=True):
-            st.subheader("Explore Citations")
-            root_p_id = st.selectbox(
-                "Select Research Paper",
-                options=list(paper_by_id),
-                format_func=lambda paper_id: _paper_label(paper_by_id[paper_id]),
-                key="citation_root_paper",
-            )
-            direction = st.radio(
-                "Traversal Direction",
-                options=("forward", "reverse"),
-                format_func=lambda value: (
-                    "Forward — References" if value == "forward"
-                    else "Reverse — Citations Received"
-                ),
-                horizontal=True,
-                key="citation_direction",
-            )
-            st.caption(
-                "Forward follows references in this paper. Reverse finds papers that cite it."
-            )
-            depth = st.slider(
-                "Maximum Citation Depth",
-                min_value=1,
-                max_value=5,
-                value=3,
-                help="Controls how many citation relationships can be followed from the selected paper.",
-                key="citation_depth",
-            )
-            explore = st.button(
-                "Explore Citation Network",
-                type="primary",
-                width="stretch",
-            )
+    try:
+        approved_papers = _fetch_approved_papers()
+        if approved_papers.empty:
+            st.info("No approved publications are available to explore.")
+        else:
+            paper_by_id = {
+                int(row["p_id"]): row.to_dict()
+                for _, row in approved_papers.iterrows()
+            }
+            ensure_selection("citation_root_paper", paper_by_id)
+            with st.container(border=True):
+                st.subheader("Explore Citations")
+                root_p_id = st.selectbox(
+                    "Select Research Paper",
+                    options=list(paper_by_id),
+                    format_func=lambda paper_id: _paper_label(paper_by_id[paper_id]),
+                    key="citation_root_paper",
+                )
+                direction = st.radio(
+                    "Traversal Direction",
+                    options=("forward", "reverse"),
+                    format_func=lambda value: (
+                        "Forward — References" if value == "forward"
+                        else "Reverse — Citations Received"
+                    ),
+                    horizontal=True,
+                    key="citation_direction",
+                )
+                st.caption(
+                    "Forward follows references in this paper. Reverse finds papers that cite it."
+                )
+                depth = st.slider(
+                    "Maximum Citation Depth",
+                    min_value=1,
+                    max_value=5,
+                    value=3,
+                    help="Controls how many citation relationships can be followed from the selected paper.",
+                    key="citation_depth",
+                )
+                explore = st.button(
+                    "Explore Citation Network",
+                    type="primary",
+                    width="stretch",
+                )
 
-        if explore:
-            with st.spinner("Tracing approved citation relationships..."):
-                graph = _run_exploration(root_p_id, direction, depth)
-            if graph is None:
-                st.session_state.pop("citation_exploration", None)
-                st.warning("The selected approved publication is no longer available.")
-            else:
+            if explore:
                 st.session_state["citation_exploration"] = {
-                    "graph": graph,
-                    "requested_depth": depth,
+                    "root_p_id": root_p_id, "direction": direction, "requested_depth": depth,
                 }
 
-        exploration = st.session_state.get("citation_exploration")
-        if exploration:
-            graph = exploration["graph"]
-            visible_ids = set(paper_by_id)
-            if graph["root_p_id"] not in visible_ids:
-                st.session_state.pop("citation_exploration", None)
-                st.info("The selected approved publication is no longer available.")
-                exploration = None
-            else:
-                graph["nodes"] = [
-                    node for node in graph["nodes"] if node["id"] in visible_ids
-                ]
-                graph["results"] = [
-                    result for result in graph["results"]
-                    if result["p_id"] in visible_ids
-                ]
-                visible_graph_ids = {node["id"] for node in graph["nodes"]}
-                graph["edges"] = [
-                    edge for edge in graph["edges"]
-                    if edge["citing_p_id"] in visible_graph_ids
-                    and edge["cited_p_id"] in visible_graph_ids
-                ]
-                graph["reachable_count"] = len(graph["results"])
-                graph["direct_connections"] = sum(
-                    result["depth"] == 1 for result in graph["results"]
-                )
-                graph["max_depth"] = max(
-                    (result["depth"] for result in graph["results"]),
-                    default=0,
-                )
-                graph["graph_truncated"] = (
-                    graph["reachable_count"] > len(graph["nodes"]) - 1
-                )
+            exploration = st.session_state.get("citation_exploration")
+            if exploration:
+                graph = _run_exploration(
+                    exploration["root_p_id"], exploration["direction"],
+                    exploration["requested_depth"],
+                ) if exploration["root_p_id"] in paper_by_id else None
+                if graph is None:
+                    st.session_state.pop("citation_exploration", None)
+                    st.info("The selected approved publication is no longer available.")
+                    exploration = None
 
-        if exploration:
-            graph = exploration["graph"]
-            st.markdown("### Citation Network")
-            st.caption(
-                f"Last explored: Paper #{graph['root_p_id']} · "
-                f"{graph['direction'].title()} · "
-                f"maximum depth {exploration['requested_depth']}"
-            )
-            if graph["reachable_count"] == 0:
-                st.info("No citations found in the selected direction.")
-            st.plotly_chart(
-                citation_figure(graph),
-                width="stretch",
-                config={"scrollZoom": True, "displaylogo": False},
-            )
-            st.caption(
-                "Arrows always point from the citing paper to the cited paper. "
-                "Only citation edges on returned traversal paths are shown. "
-                "Coral marks the selected paper; teal nodes are other papers, arranged "
-                "in columns by traversal depth. Larger nodes have more citation connections; "
-                "hover for publication and degree details. Edge labels are hidden on dense graphs."
-            )
-            if graph["graph_truncated"]:
-                st.warning(
-                    f"The graph is limited to {_GRAPH_LIMIT} publications for readability. "
-                    "Summary and detailed results still cover all reachable publications."
+            if exploration:
+                st.markdown("### Citation Network")
+                st.caption(
+                    f"Last explored: Paper #{graph['root_p_id']} · "
+                    f"{graph['direction'].title()} · "
+                    f"maximum depth {exploration['requested_depth']}"
                 )
-
-            st.markdown("### Citation Summary")
-            metric_a, metric_b, metric_c, metric_d = st.columns(4)
-            metric_a.metric("Reachable Publications", graph["reachable_count"])
-            metric_b.metric("Citation Relationships", len(graph["edges"]))
-            metric_c.metric("Maximum Depth Reached", graph["max_depth"])
-            metric_d.metric("Direct Connections", graph["direct_connections"])
-            if graph["graph_truncated"]:
-                st.caption("Citation relationship count reflects edges shown in the graph.")
-
-            st.markdown("### Detailed Citation Results")
-            st.caption(
-                "Paths show traversal order from the selected paper; reverse paths are not "
-                "the direction of the citation arrows. Each publication uses its shortest "
-                "path, and Path Count shows the number of distinct paths returned."
-            )
-            if graph["results"]:
-                results = pd.DataFrame(graph["results"]).rename(columns={
-                    "depth": "Depth",
-                    "p_id": "Paper ID",
-                    "p_title": "Paper Title",
-                    "pub_year": "Publication Year",
-                    "path": "Canonical Traversal Path",
-                    "path_count": "Path Count",
-                })
-                st.dataframe(results, width="stretch", hide_index=True)
-                st.download_button(
-                    "Download Citation Results",
-                    data=results.to_csv(index=False).encode("utf-8"),
-                    file_name=f"citation-results-paper-{graph['root_p_id']}.csv",
-                    mime="text/csv",
+                if graph["reachable_count"] == 0:
+                    st.info("No citations found in the selected direction.")
+                st.plotly_chart(
+                    citation_figure(graph),
+                    width="stretch",
+                    config={"scrollZoom": True, "displaylogo": False},
                 )
-            else:
-                st.caption("No related approved publications were reached.")
+                st.caption(
+                    "Arrows always point from the citing paper to the cited paper. "
+                    "Only citation edges on returned traversal paths are shown. "
+                    "Coral marks the selected paper; teal nodes are other papers, arranged "
+                    "in columns by traversal depth. Larger nodes have more citation connections; "
+                    "hover for publication and degree details. Edge labels are hidden on dense graphs."
+                )
+                if graph["graph_truncated"]:
+                    st.warning(
+                        f"The graph is limited to {_GRAPH_LIMIT} publications for readability. "
+                        "Summary and detailed results still cover all reachable publications."
+                    )
 
-            st.markdown("### Publication Details")
-            papers_to_inspect = {node["id"]: node for node in graph["nodes"]}
-            inspect_id = st.selectbox(
-                "Inspect a publication",
-                options=list(papers_to_inspect),
-                format_func=lambda paper_id: (
-                    f"#{paper_id} — {papers_to_inspect[paper_id]['title']}"
-                ),
-                key=f"citation_inspect_{graph['root_p_id']}_{graph['direction']}",
-            )
-            _show_paper_details(inspect_id)
+                st.markdown("### Citation Summary")
+                metric_a, metric_b, metric_c, metric_d = st.columns(4)
+                metric_a.metric("Reachable Publications", graph["reachable_count"])
+                metric_b.metric("Citation Relationships", len(graph["edges"]))
+                metric_c.metric("Maximum Depth Reached", graph["max_depth"])
+                metric_d.metric("Direct Connections", graph["direct_connections"])
+                if graph["graph_truncated"]:
+                    st.caption("Citation relationship count reflects edges shown in the graph.")
 
-except Exception as exc:
-    st.error(db.friendly_error(exc))
+                st.markdown("### Detailed Citation Results")
+                st.caption(
+                    "Paths show traversal order from the selected paper; reverse paths are not "
+                    "the direction of the citation arrows. Each publication uses its shortest "
+                    "path, and Path Count shows the number of distinct paths returned."
+                )
+                if graph["results"]:
+                    results = pd.DataFrame(graph["results"]).rename(columns={
+                        "depth": "Depth",
+                        "p_id": "Paper ID",
+                        "p_title": "Paper Title",
+                        "pub_year": "Publication Year",
+                        "path": "Canonical Traversal Path",
+                        "path_count": "Path Count",
+                    })
+                    st.dataframe(results, width="stretch", hide_index=True)
+                    st.download_button(
+                        "Download Citation Results",
+                        data=results.to_csv(index=False).encode("utf-8"),
+                        file_name=f"citation-results-paper-{graph['root_p_id']}.csv",
+                        mime="text/csv",
+                    )
+                else:
+                    st.caption("No related approved publications were reached.")
+
+                st.markdown("### Publication Details")
+                papers_to_inspect = {node["id"]: node for node in graph["nodes"]}
+                inspect_key = f"citation_inspect_{graph['root_p_id']}_{graph['direction']}"
+                ensure_selection(inspect_key, papers_to_inspect)
+                inspect_id = st.selectbox(
+                    "Inspect a publication",
+                    options=list(papers_to_inspect),
+                    format_func=lambda paper_id: (
+                        f"#{paper_id} — {papers_to_inspect[paper_id]['title']}"
+                    ),
+                    key=inspect_key,
+                )
+                _show_paper_details(inspect_id)
+
+    except Exception as exc:
+        st.error(db.friendly_error(exc))
+
+
+render_citations()

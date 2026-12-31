@@ -4,6 +4,23 @@ An academic research collaboration and discovery portal built with **MySQL 8**, 
 
 Core analytics run in MySQL through views and stored procedures, keeping the Streamlit frontend focused on presentation and interaction.
 
+### Live research displays
+
+The dashboard, overview, search results, research insights, citation explorer, project browsing,
+cross-project collaboration, and core entity tables refresh from MySQL every 30 seconds while
+their pages are open. Submission status displays refresh on the same interval. Search reruns the
+last submitted term, and an open citation exploration is recalculated using its original root,
+direction, and depth. Public research displays use approved publications.
+
+The collaboration graph includes actual coauthors even when they share fewer than two topics.
+Potential collaborators still require at least two shared topics. Approved authors without
+qualifying relationships appear as isolated nodes in the unfiltered network. The graph limits
+displayed nodes and edges for readability, while the results below it remain available.
+
+Read-only refreshes leave editing forms alone. Use the refresh button on My Submissions to reload
+management options, or revisit a management page to reload its controls. The collaboration query
+reads the existing tables directly and needs no new SQL migration.
+
 ## Features
 
 - **Live database overview** with entity and relationship-table counts

@@ -9,28 +9,23 @@ import db
 import workflow
 import paper_form
 import ui
+from live_views import REFRESH_INTERVAL
 
 current_user = auth.require_role("TEACHER", "ADMIN")
 st.title("My Submissions")
 st.caption("Track publication review status and manage submissions that are editable.")
 
-try:
-    submissions = workflow.list_my_submissions()
-    if submissions.empty:
-        st.info("You have not submitted any papers yet.")
-    else:
+@st.fragment(run_every=REFRESH_INTERVAL)
+def render_submission_status(selected_status):
+    try:
+        submissions = workflow.list_my_submissions()
+        if submissions.empty:
+            st.info("You have not submitted any papers yet.")
+            return
         status_order = ("PENDING", "APPROVED", "REJECTED", "ARCHIVED")
         status_metrics = st.columns(4)
         for column, status in zip(status_metrics, status_order):
-            column.metric(
-                status.title(),
-                int((submissions["status"] == status).sum()),
-            )
-        selected_status = st.selectbox(
-            "Filter submissions",
-            options=("All statuses", *status_order),
-            key="submission_status_filter",
-        )
+            column.metric(status.title(), int((submissions["status"] == status).sum()))
         visible = (
             submissions if selected_status == "All statuses"
             else submissions[submissions["status"] == selected_status]
@@ -42,15 +37,33 @@ try:
                 title_col, status_col = st.columns([4, 1])
                 title_col.markdown(f"**{submission.p_title}**")
                 title_col.caption(
-                    f"Paper #{int(submission.p_id)} · "
-                    f"Published {submission.pub_year} · Submitted {submission.submitted_at}"
+                    f"Paper #{int(submission.p_id)} · Published {submission.pub_year} "
+                    f"· Submitted {submission.submitted_at}"
                 )
                 with status_col:
                     ui.status_badge(submission.status)
                 remarks = getattr(submission, "rejection_remarks", None)
                 if remarks:
                     st.warning(f"Administrator remarks: {remarks}")
+    except Exception as exc:
+        st.error(db.friendly_error(exc))
 
+
+selected_status = st.selectbox(
+    "Filter submissions",
+    options=("All statuses", "PENDING", "APPROVED", "REJECTED", "ARCHIVED"),
+    key="submission_status_filter",
+)
+render_submission_status(selected_status)
+st.button("Refresh submission management options")
+
+try:
+    submissions = workflow.list_my_submissions()
+    if not submissions.empty:
+        visible = (
+            submissions if selected_status == "All statuses"
+            else submissions[submissions["status"] == selected_status]
+        )
         labels = {
             f"#{int(row.p_id)} — {row.p_title} [{row.status}]": int(row.p_id)
             for row in visible.itertuples()

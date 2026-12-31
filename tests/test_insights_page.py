@@ -19,7 +19,7 @@ class InsightsPageTests(unittest.TestCase):
         st.cache_data.clear()
 
     def _query(self, sql, params=None):
-        if "FROM RESEARCHER" in sql and "v_collaborators" not in sql:
+        if "FROM RESEARCHER" in sql:
             return pd.DataFrame([
                 {
                     "r_id": 1, "r_name": "Alice", "email": "alice@example.org",
@@ -30,7 +30,7 @@ class InsightsPageTests(unittest.TestCase):
                     "institution": "Institute B",
                 },
             ])
-        if "FROM v_collaborators" in sql:
+        if "FROM collaboration_pairs c" in sql:
             return pd.DataFrame([{
                 "r1_id": 1, "r1_name": "Alice", "r1_institution": "Institute A",
                 "r1_email": "alice@example.org",
@@ -106,6 +106,25 @@ class InsightsPageTests(unittest.TestCase):
         self.assertIn("COALESCE(w2.status, 'APPROVED') = 'APPROVED'", similarity_statement)
         self.assertEqual(similarity_call.args[1], (1, 1, 1))
         self.assertTrue(any("Compare selected paper with" == item.label for item in app.selectbox))
+
+    def test_researcher_options_and_graph_refresh_on_rerun(self):
+        researchers = pd.DataFrame([
+            {"r_id": 1, "r_name": "Alice", "email": "a@example.org", "institution": "A"},
+        ])
+
+        def query(sql, params=None):
+            if "FROM RESEARCHER" in sql:
+                return researchers.copy()
+            return self._query(sql, params)
+
+        with patch.object(auth, "require_login"), patch.object(db, "query", side_effect=query):
+            app = AppTest.from_file(str(ROOT / "app" / "pages" / "3_Insights.py")).run()
+            researchers.loc[len(researchers)] = [2, "Bob", "b@example.org", "B"]
+            app.run()
+
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Bob" in option for option in app.selectbox[0].options))
+        self.assertIn("### Collaboration Network", [item.value for item in app.markdown])
 
 
 if __name__ == "__main__":

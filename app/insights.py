@@ -334,7 +334,8 @@ def paper_similarity_figure(rows, selected_paper_id, edge_limit=40):
     return figure, len(node_ids), len(ordered_rows), graph_truncated
 
 
-def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_limit=160):
+def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_limit=160,
+                         all_researchers=()):
     unique_rows = _unique_collaborations(rows)
     graph_truncated = len(unique_rows) > edge_limit
     ordered_rows = unique_rows[:edge_limit]
@@ -349,20 +350,32 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
                 "institution": str(row.get(f"{side}_institution") or "Institution not listed"),
             })
 
+    # Include approved authors without qualifying edges in the unfiltered graph.
+    for row in all_researchers:
+        researcher_id = int(row["r_id"])
+        researchers.setdefault(researcher_id, {
+            "id": researcher_id,
+            "name": str(row["r_name"]),
+            "email": row.get("email"),
+            "institution": str(row.get("institution") or "Institution not listed"),
+        })
+
     if selected_researcher_id is not None:
         selected_id = int(selected_researcher_id)
+        neighbor_ids = {selected_id}
+        for row in ordered_rows:
+            pair = (int(row["r1_id"]), int(row["r2_id"]))
+            if selected_id in pair:
+                neighbor_ids.update(pair)
         researchers = {
             researcher_id: researcher
             for researcher_id, researcher in researchers.items()
-            if researcher_id == selected_id or any(
-                selected_id in (int(row["r1_id"]), int(row["r2_id"]))
-                and researcher_id in (int(row["r1_id"]), int(row["r2_id"]))
-                for row in ordered_rows
-            )
+            if researcher_id in neighbor_ids
         }
     if len(researchers) > node_limit:
         graph_truncated = True
-        priority_ids = sorted(researchers)
+        connected_ids = {int(row[side]) for row in ordered_rows for side in ("r1_id", "r2_id")}
+        priority_ids = sorted(researchers, key=lambda rid: (rid not in connected_ids, rid))
         if selected_researcher_id is not None:
             selected_id = int(selected_researcher_id)
             priority_ids = [selected_id, *(
@@ -450,6 +463,7 @@ def collaboration_figure(rows, selected_researcher_id=None, node_limit=80, edge_
 
     figure.update_layout(
         height=520,
+        uirevision="collaboration-network",
         margin={"l": 20, "r": 20, "t": 28, "b": 40},
         dragmode="pan",
         hovermode="closest",

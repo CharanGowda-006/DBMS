@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import auth
 import db
 import workflow
+from live_views import REFRESH_INTERVAL, ensure_selection
 
 
 current_user = auth.require_login()
@@ -58,6 +59,7 @@ def _optional_text(value):
 
 def _project_selector(projects, key, label):
     identifiers = [int(value) for value in projects["project_id"].tolist()]
+    ensure_selection(key, identifiers)
     selected_id = st.session_state.get(key)
     index = identifiers.index(selected_id) if selected_id in identifiers else 0
     return st.selectbox(
@@ -75,7 +77,8 @@ def _project_selector(projects, key, label):
 _show_notice()
 
 
-with explore_tab:
+@st.fragment(run_every=REFRESH_INTERVAL)
+def render_project_explorer():
     st.subheader("Explore Projects")
     try:
         projects = workflow.list_projects()
@@ -157,6 +160,9 @@ with explore_tab:
                         )
     except Exception as exc:
         st.error(db.friendly_error(exc))
+
+with explore_tab:
+    render_project_explorer()
 
 
 if can_manage:
@@ -448,7 +454,10 @@ if can_manage:
                 st.error(db.friendly_error(exc))
 
 
-with collaboration_tab:
+
+
+@st.fragment(run_every=REFRESH_INTERVAL)
+def render_project_collaboration():
     st.subheader("Cross-Project Collaboration")
     st.write(
         "Discover research projects that collaborate through shared researchers "
@@ -490,6 +499,7 @@ with collaboration_tab:
                 )
                 for pair in shared.itertuples()
             }
+            ensure_selection("collaboration_project_pair", pair_ids)
             selected_pair = st.selectbox(
                 "Explore a project pair",
                 pair_ids,
@@ -544,3 +554,6 @@ with collaboration_tab:
                     )
     except Exception as exc:
         st.error(db.friendly_error(exc))
+
+with collaboration_tab:
+    render_project_collaboration()
