@@ -23,6 +23,12 @@ reads the existing tables directly and needs no new SQL migration.
 
 ## Features
 
+- **Researcher directory** in Administration lets admins search, add, and remove researcher
+  records. The directory refreshes every 30 seconds and shows linked paper, project, and account
+  counts. Removal requires reviewing the affected links and confirming the action.
+  Authorship and project links are removed, linked accounts are detached, and the papers,
+  projects, and accounts themselves remain. Changes since the review require a new review.
+
 - **Live database overview** with entity and relationship-table counts
 - **Role-aware dashboard and navigation** with live metrics, recent approved publications, and account-focused entry points
 - **Consistent Streamlit interface** across account, analytics, search, submission, and administration pages

@@ -1284,3 +1284,68 @@ def admin_create_entity(entity, values):
         return entity_id
 
     return db.transaction(insert)
+
+
+def list_admin_researchers():
+    auth.require_actor_id_for_read({"ADMIN"})
+    return db.query(
+        """SELECT r.r_id, r.r_name, r.email, r.institution,
+                  (SELECT COUNT(*) FROM AUTHORS a WHERE a.r_id = r.r_id) AS paper_count,
+                  (SELECT COUNT(*) FROM WORKS_ON wo WHERE wo.r_id = r.r_id) AS project_count,
+                  (SELECT COUNT(*) FROM APP_USER u WHERE u.researcher_id = r.r_id) AS account_count
+           FROM RESEARCHER r
+           ORDER BY r.r_name, r.r_id"""
+    )
+
+
+def _researcher_removal_snapshot(cur, researcher_id):
+    cur.execute(
+        """SELECT r_id, r_name, email, institution FROM RESEARCHER
+           WHERE r_id = %s FOR UPDATE""",
+        (researcher_id,),
+    )
+    researcher = cur.fetchone()
+    if researcher is None:
+        raise ValueError("Researcher not found.")
+    snapshot = {"researcher": dict(researcher)}
+    for key, statement in (
+        ("papers", """SELECT a.p_id, a.author_order, p.p_title
+                      FROM AUTHORS a JOIN PAPER p ON p.p_id = a.p_id
+                      WHERE a.r_id = %s ORDER BY a.p_id FOR UPDATE"""),
+        ("projects", """SELECT wo.project_id, p.name
+                        FROM WORKS_ON wo JOIN PROJECT p ON p.project_id = wo.project_id
+                        WHERE wo.r_id = %s ORDER BY wo.project_id FOR UPDATE"""),
+        ("accounts", """SELECT user_id, full_name FROM APP_USER
+                        WHERE researcher_id = %s ORDER BY user_id FOR UPDATE"""),
+    ):
+        cur.execute(statement, (researcher_id,))
+        snapshot[key] = [dict(row) for row in cur.fetchall()]
+    return snapshot
+
+
+def admin_researcher_removal_preview(researcher_id):
+    def preview(cur):
+        auth.require_actor(cur, {"ADMIN"})
+        return _researcher_removal_snapshot(cur, int(researcher_id))
+
+    return db.transaction(preview)
+
+
+def admin_remove_researcher(researcher_id, expected_snapshot):
+    def remove(cur):
+        actor = auth.require_actor(cur, {"ADMIN"})
+        researcher_id_int = int(researcher_id)
+        snapshot = _researcher_removal_snapshot(cur, researcher_id_int)
+        if snapshot != expected_snapshot:
+            raise ValueError("Researcher or linked records changed. Review the removal again.")
+        # Existing foreign keys remove authorships and project assignments and
+        # detach account profiles. Papers, projects, and accounts remain.
+        cur.execute("DELETE FROM RESEARCHER WHERE r_id = %s", (researcher_id_int,))
+        if cur.rowcount != 1:
+            raise ValueError("Researcher could not be removed.")
+        _audit(
+            cur, actor["user_id"], "RESEARCHER_DELETED", "RESEARCHER",
+            researcher_id_int, old_values=snapshot,
+        )
+
+    return db.transaction(remove)
