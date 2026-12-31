@@ -1,6 +1,6 @@
 # Smart Paper Import
 
-Smart Paper Import is a review-before-submit workflow for academic PDFs. It offers optional OpenAI extraction from PDF pages and a local text parser.
+Smart Paper Import is a review-before-submit workflow for academic PDFs. It offers Gemini and OpenAI extraction from PDF pages and a local text parser.
 
 ## Setup
 
@@ -12,23 +12,30 @@ mysql -u root -p -e "SOURCE sql/63_paper_ingestion.sql"
 
 Do not rerun `schema.sql` or `seed.sql` to enable this feature.
 
-### Enable AI extraction
+### Enable Gemini extraction
 
 Copy `.env.example` to `.env` in the repository root and fill in:
 
 ```dotenv
-OPENAI_API_KEY=your_api_key_here
-OPENAI_PAPER_MODEL=gpt-4.1-mini
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_PAPER_MODEL=gemini-3.5-flash-lite
 ```
+
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey). Google
+offers a limited free tier for eligible projects and models. Check the
+[current pricing and data-use terms](https://ai.google.dev/gemini-api/docs/pricing)
+before use. Free-tier prompts and responses may be used to improve Google
+products, so avoid confidential papers. Paid-tier projects may incur charges.
 
 The process environment takes precedence over `.env`. The model must support
 PDF inputs and structured outputs. Restart Streamlit after changing environment
 variables. Keep the key in your local `.env` or environment and do not commit it.
 
-In **Add Paper**, upload a PDF, select **OpenAI AI extraction**, confirm the
-disclosure, and select **Extract Information**. The PDF is sent to OpenAI only
-after you select the AI method, confirm, and extract. API usage may incur
-charges. Review the title, authors, abstract, keywords, year, DOI, venue and
+In **Add Paper**, upload a PDF, select **Gemini AI extraction**, confirm the
+disclosure, and select **Extract Information**. The PDF is sent to Google only
+after you select the AI method, confirm, and extract. An optional OpenAI
+alternative uses `OPENAI_API_KEY` and `OPENAI_PAPER_MODEL` and may incur charges.
+Review the title, authors, abstract, keywords, year, DOI, venue and
 reference matches before submitting. If AI extraction fails, retry or select
 **Local parser**. Without a key, the local parser remains available.
 
@@ -46,7 +53,7 @@ The final paper, authors, topics, keywords, confirmed citations, PDF association
 ## Extraction behavior and limitations
 
 - Accepts PDF extension and `%PDF-` signature, checks size, opens the file, and rejects encrypted files that cannot be opened.
-- AI extraction sends PDF page content to OpenAI for structured metadata extraction. The local parser uses positioned PyMuPDF text blocks to estimate reading order and rejects very low-text files. Local OCR is not provided.
+- AI extraction sends PDF page content to the selected provider for structured metadata extraction. The local parser uses positioned PyMuPDF text blocks to estimate reading order and rejects very low-text files. Local OCR is not provided.
 - Heuristic title, author, abstract, keyword, year, venue, DOI, and numbered bibliography parsing is a suggestion, not verified metadata. The publication year is read from the first page, not bibliography years or the PDF creation timestamp. Abstract headings may include inline text; wrapped keyword/reference lines are joined.
 - The upload and review interface allows corrections. A new researcher needs a real, teacher-provided email because the existing schema requires one. Name-only researcher suggestions are not selected automatically.
 - Existing topics can be suggested from normalized research phrases and explainable aliases in the title, abstract, or keywords; title and keywords remain usable when no abstract is extracted. Matches reference existing topic IDs and preselect only those existing topics. Related topics not present in the database are shown separately with an unchecked teacher-approval control and are created only in the final paper-submission transaction. Extracted author keywords remain a separate field and are not represented as topic suggestions.
