@@ -53,8 +53,8 @@ else:
         ])
     if user["role"] == "ADMIN":
         pages["Administration"] = [
-            st.Page("pages/13_Admin_Removal.py", title="Remove Papers and Projects"),
-            st.Page("pages/12_Admin_Researchers.py", title="Researchers and Authors"),
+            st.Page("pages/13_Admin_Removal.py", title="Remove Papers and Projects", icon="🗑️"),
+            st.Page("pages/12_Admin_Researchers.py", title="Researchers and Authors", icon="👥"),
             st.Page("pages/6_Add_Basic.py", title="Add Entities", icon="➕"),
             st.Page("pages/9_Admin_Review.py", title="Publication Review", icon="✅"),
             st.Page("pages/10_Admin_Users.py", title="User Management", icon="🛡️"),
