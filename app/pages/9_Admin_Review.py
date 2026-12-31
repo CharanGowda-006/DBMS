@@ -14,6 +14,7 @@ from live_views import REFRESH_INTERVAL
 auth.require_role("ADMIN")
 st.title("Publication Review")
 st.caption("Review submissions and manage published-paper status.")
+st.page_link("pages/13_Admin_Removal.py", label="Remove papers or projects")
 
 
 @st.fragment(run_every=REFRESH_INTERVAL)
