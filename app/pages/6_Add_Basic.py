@@ -22,6 +22,7 @@ tab_res, tab_conf, tab_top, tab_key, tab_data, tab_proj = st.tabs([
 # 1. RESEARCHER FORM
 with tab_res:
     st.subheader("Add New Researcher")
+    st.page_link("pages/12_Admin_Researchers.py", label="Manage researchers and authors")
     st.caption("Researcher IDs are assigned by MySQL. They are stable identifiers and may have gaps; they are not row numbers.")
     with st.form("form_researcher", clear_on_submit=True):
         r_name = st.text_input("Researcher Name *").strip()
